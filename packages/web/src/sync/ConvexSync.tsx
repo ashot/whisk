@@ -3,10 +3,12 @@ import { ConvexClient } from "convex/browser";
 import { useAuthToken } from "@convex-dev/auth/react";
 import { api } from "@mail/convex/convex/_generated/api";
 import { createPersistence } from "@mail/platform";
+import { bindDetailCache } from "@mail/shared/src/store/detailCache";
 import { readAuthMessage } from "./authMessage";
 import { durableAuth, localAuth, storedAuthJwt } from "./localAuth";
 import { drainDeltaPages } from "@mail/shared/src/store/deltaPages";
-import { setAiClient } from "@mail/shared/src/store/aiBridge";
+import { makeFunctionReference } from "convex/server";
+import { serverAiClient, setAiClient } from "@mail/shared/src/store/aiBridge";
 import { mailStore, useTracked } from "../store/mailStore";
 import { MAIL_PLATFORM_CONFIG } from "../store/registry";
 import { setRemoteSearch } from "../store/searchBridge";
@@ -14,14 +16,25 @@ import { setHeadersFetcher } from "@mail/shared/src/store/headersBridge";
 import type { Attachment } from "../store/types";
 import type { RemoteSearchPage } from "../store/searchBridge";
 import { authOrigin, desktopBridge } from "../lib/desktopBridge";
+import { reconnectThroughUnion, storedUnionEndpoint, unionSignIn } from "../union/host";
 
 // One client for the whole app. Subscriptions write through syncTable; user
 // actions dispatch through the platform middleware into api.dispatch.dispatch.
 
+// Union Mail takes the deployment its framing page named last (union/frame.ts),
+// falling back to the build's own.
 const CONVEX_URL: string =
+  (__BRAND__.embedded ? storedUnionEndpoint("convexUrl") : undefined) ??
   (import.meta as any).env?.VITE_CONVEX_URL ?? "http://127.0.0.1:3210";
-const CONVEX_SITE_URL: string | undefined = (import.meta as any).env
-  ?.VITE_CONVEX_SITE_URL;
+const CONVEX_SITE_URL: string | undefined =
+  (__BRAND__.embedded ? storedUnionEndpoint("convexSiteUrl") : undefined) ??
+  (import.meta as any).env?.VITE_CONVEX_SITE_URL;
+
+/** Union Mail: whether this load already talks to the deployment a session
+ *  names. False means the frame stores the session and reloads. */
+export function onConvexEndpoints(url: string, siteUrl: string): boolean {
+  return url === CONVEX_URL && siteUrl === CONVEX_SITE_URL;
+}
 
 let client: ConvexClient | null = null;
 export function convexClient(): ConvexClient {
@@ -52,7 +65,8 @@ export function authProviderClient(): any {
 }
 
 export function gmailAuthUrl(attach = false, hint?: string): string | null {
-  if (!CONVEX_SITE_URL) return null;
+  // Union Mail never runs Whisk's Google consent: Union holds the grant.
+  if (__BRAND__.embedded || !CONVEX_SITE_URL) return null;
   // The backend fails closed unless we name our own origin; it echoes the
   // token back only to origins on its allowlist.
   let url = `${CONVEX_SITE_URL}/gmail/auth?origin=${encodeURIComponent(authOrigin())}`;
@@ -117,6 +131,8 @@ export function consumeAuthFragment(hash = window.location.hash.slice(1)): void 
  * stays inside the browser's popup allowance, then navigates.
  */
 export async function openGmailAuth(attach = false, hint?: string): Promise<void> {
+  // Union Mail: Union holds the Google grant, so a reconnect goes there.
+  if (__BRAND__.embedded) return reconnectThroughUnion(hint);
   if (!CONVEX_SITE_URL) return;
   const legacy = mailStore.getState().authToken;
   if (legacy || !localAuth.hasStoredAuthToken()) {
@@ -250,12 +266,15 @@ export function ConvexSync(): null {
       // persistence layer only ever calls the partial form.
       const persistence = createPersistence(MAIL_PLATFORM_CONFIG, mailStore as never);
       persistenceRef = persistence;
+      // Thread messages persist through the cache's detail rows, so a thread
+      // read before opens from disk.
+      if (persistence.cache) bindDetailCache(mailStore as never, persistence.cache);
       void persistence.hydrate().then(() => {
         mailStore.getState().setHydrated();
       });
     }
     try {
-      const token = localStorage.getItem("mail:token");
+      const token = localStorage.getItem(__BRAND__.storage.token);
       if (token) mailStore.getState().setAuthToken(token);
       else mailStore.getState().setHydrated();
     } catch {}
@@ -301,34 +320,12 @@ export function ConvexSync(): null {
     );
     // The store's AI gestures reach the model through this seam. Token is
     // read at call time, like remoteSearch.
-    const tok = () => mailStore.getState().authToken ?? undefined;
-    setAiClient({
-      parseFilter: ({ text, accountId }) => convexClient().action(api.ai.actions.parseFilter, { token: tok(), text, accountId: accountId as any }),
-      previewFilter: ({ condition, accountId, limit }) => convexClient().action(api.ai.actions.previewFilter, { token: tok(), condition, accountId: accountId as any, limit }),
-      previewLens: ({ name, policy, accountId, limit }) => convexClient().action(api.ai.actions.previewLens, { token: tok(), name, policy, accountId: accountId as any, limit }),
-      previewPrivacy: ({ text, limit }) => convexClient().action(api.ai.privacy.previewPrivacy, { token: tok(), text, limit }),
-      draftReply: ({ threadGmailId, accountId, instruction }) =>
-        convexClient().action(api.ai.actions.draftReply, {
-          token: tok(),
-          threadGmailId,
-          accountId: accountId as any,
-          instruction,
-        }),
-      summarizeThread: ({ threadGmailId, accountId, timeoutMs, latest }) =>
-        convexClient().action(api.ai.actions.summarizeThread, {
-          token: tok(),
-          threadGmailId,
-          accountId: accountId as any,
-          timeoutMs,
-          latest,
-        }),
-      suggestReplies: ({ threadGmailId, accountId }) =>
-        convexClient().action(api.ai.actions.suggestReplies, {
-          token: tok(),
-          threadGmailId,
-          accountId: accountId as any,
-        }),
-    });
+    setAiClient(
+      serverAiClient(
+        (path, args) => convexClient().action(makeFunctionReference<"action">(path), args),
+        () => mailStore.getState().authToken ?? undefined,
+      ),
+    );
     return () => {
       window.removeEventListener("message", onMessage);
       setRemoteSearch(null);
@@ -396,7 +393,10 @@ export function ConvexSync(): null {
         ) {
           cur.setAccountScope("all");
         }
-      }),
+      },
+      // Union Mail: the backend refused the token Union handed over (a
+      // production deployment hides why). Say so and ask Union once more.
+      __BRAND__.embedded && token ? () => unionSignIn().rejected(token) : undefined),
       c.onUpdate(api.sync.listLabels, { token }, (labels) => {
         mailStore.getState().syncTable("labels", labels);
       }),

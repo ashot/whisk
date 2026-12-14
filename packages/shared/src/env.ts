@@ -7,9 +7,14 @@ export type PlatformEnv = {
   saveToken: (token: string | null) => void;
   /** A v4 uuid for client-minted ids. */
   uuid: () => string;
+  /** The product name in shared copy (toasts, notification titles, account
+   *  health). Each host names itself at boot: Whisk, or Union Mail in its
+   *  web build (packages/web/brand.config.ts). */
+  productName: string;
 };
 
 let env: PlatformEnv = {
+  productName: "Whisk",
   saveToken: (token) => {
     try {
       if (token) localStorage.setItem("mail:token", token);
@@ -32,4 +37,9 @@ export function setPlatformEnv(next: Partial<PlatformEnv>): void {
 
 export function platformEnv(): PlatformEnv {
   return env;
+}
+
+/** The product name this host set, for shared copy. */
+export function productName(): string {
+  return env.productName;
 }

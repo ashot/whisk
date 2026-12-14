@@ -34,6 +34,12 @@ describe("calendar parsing and validation", () => {
     expect(safeUrl("https://secret@example.org/")).toBeUndefined();
     expect(parseGoogleEvent({ ...raw, htmlLink: "javascript:x" }, "c")!.html_link).toBeUndefined();
   });
+  test("a Notion Calendar copy names the calendar it copies", () => {
+    const props = { "cron.calendarSync": "true", "cron.syncOriginalCalendarId": "me@personal.com", "cron.syncOriginalEventId": "orig" };
+    expect(parseGoogleEvent({ ...raw, extendedProperties: { private: props } }, "c")!.source_calendar).toBe("me@personal.com");
+    expect(parseGoogleEvent({ ...raw, extendedProperties: { private: { ...props, "cron.calendarSync": "false" } } }, "c")!.source_calendar).toBeUndefined();
+    expect(parseGoogleEvent(raw, "c")!.source_calendar).toBeUndefined();
+  });
   test("recurrence and self RSVP are represented", () => {
     const event = parseGoogleEvent({ ...raw, recurringEventId: "series", attendees: [{ email: "a@b.co", self: true, responseStatus: "declined" }] }, "c")!;
     expect(event.recurring_event_id).toBe("series");

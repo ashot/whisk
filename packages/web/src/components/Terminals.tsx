@@ -37,8 +37,7 @@ export function Terminals(): React.ReactElement {
     <section className="settings-section">
       <h3 className="help-group-title">Terminals &amp; agents</h3>
       <div className="settings-row">
-        <span>
-          Use Whisk from the command line. Run <code>whisk auth</code>, or mint a login to
+        <span>{"Use " + __BRAND__.name + " from the command line. Run "}<code>whisk auth</code>, or mint a login to
           paste.
         </span>
         <span style={{ display: "flex", gap: 6, flexShrink: 0 }}>

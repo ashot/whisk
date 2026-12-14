@@ -12,14 +12,31 @@ mock.module("expo-router", () => ({
   },
   useNavigationContainerRef: () => ({ isReady: () => true }),
 }));
+// Like the native module, asking for the device token answers and also
+// announces the token to every push token listener.
+const tokenListeners: ((t: { type: string; data: string }) => void)[] = [];
+let deviceToken = "apns-1";
+let tokenAsks = 0;
+const getDevicePushTokenAsync = async () => {
+  tokenAsks++;
+  const t = { type: "ios", data: deviceToken };
+  setTimeout(() => tokenListeners.forEach((l) => l(t)), 0);
+  return t;
+};
 mock.module("expo-notifications", () => ({
   setNotificationHandler: () => {},
   AndroidImportance: {},
   registerTaskAsync: async () => null,
+  getPermissionsAsync: async () => ({ status: "granted" }),
+  getDevicePushTokenAsync,
+  getExpoPushTokenAsync: async (opts?: { devicePushToken?: { data: string } }) => {
+    const device = opts?.devicePushToken ?? (await getDevicePushTokenAsync());
+    return { data: `ExponentPushToken[${device.data}]` };
+  },
 }));
 let task: ((body: { data: unknown; error: null }) => unknown) | null = null;
 mock.module("expo-task-manager", () => ({ defineTask: (_name: string, fn: typeof task) => void (task = fn) }));
-mock.module("expo-device", () => ({ isDevice: false }));
+mock.module("expo-device", () => ({ isDevice: true }));
 mock.module("expo-constants", () => ({ default: {} }));
 mock.module("expo-secure-store", () => ({ AFTER_FIRST_UNLOCK: 0, getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {} }));
 mock.module("expo-crypto", () => ({ randomUUID: () => "uuid" }));
@@ -32,14 +49,16 @@ mock.module("./kv", () => ({
 mock.module("./auth", () => ({ refreshSync: async () => {} }));
 
 let server: { rows: unknown[]; messages: unknown[] } = { rows: [], messages: [] };
+const registeredTokens: string[] = [];
 mock.module("./convex", () => ({
   convexClient: () => ({
     query: async (_ref: unknown, args: Record<string, unknown>) => ("gmailIds" in args ? server.rows : server.messages),
+    mutation: async (_ref: unknown, args: { push_token: string }) => void registeredTokens.push(args.push_token),
   }),
 }));
 
 const { mailStore } = await import("@mail/shared/src/store/mailStore");
-const { open } = await import("./push");
+const { open, register, onDevicePushToken } = await import("./push");
 const { BACKGROUND_PUSH_TASK } = await import("./backgroundPush");
 
 const row = (id: string, gmail: string, extra: object = {}) => ({
@@ -117,4 +136,27 @@ test("a tap on a meeting push joins the meeting and leaves the screen alone", ()
   // Only web links are followed.
   open({ kind: "meeting", join: "javascript:alert(1)" });
   expect(openedUrls).toHaveLength(1);
+});
+
+// iOS announces the device token whenever anyone asks for it, so a listener
+// that re-registered on every announcement looped forever on a real phone,
+// flooding the socket the thread messages arrive on.
+test("registering the phone sends its token once, though asking iOS announces the token", async () => {
+  tokenListeners.length = 0;
+  registeredTokens.length = 0;
+  tokenAsks = 0;
+  tokenListeners.push((t) => void onDevicePushToken("tok", t));
+  await Promise.all([register("tok"), register("tok")]);
+  await settle();
+  await settle();
+  expect(registeredTokens).toEqual(["ExponentPushToken[apns-1]"]);
+  expect(tokenAsks).toBe(1);
+
+  // A rotated token is still picked up.
+  deviceToken = "apns-2";
+  tokenListeners.forEach((l) => l({ type: "ios", data: "apns-2" }));
+  await settle();
+  await settle();
+  expect(registeredTokens).toEqual(["ExponentPushToken[apns-1]", "ExponentPushToken[apns-2]"]);
+  tokenListeners.length = 0;
 });

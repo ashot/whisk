@@ -45,7 +45,7 @@ function PermissionCard({
   checking: boolean;
   onRecheck: (next: OsNotifyState) => void;
 }): React.ReactElement | null {
-  const copy = describePermission(state, "Whisk");
+  const copy = describePermission(state, __BRAND__.name);
   if (state === "unsupported") return null;
   // Working and proven: one quiet line, no card, nothing to do.
   if (copy.tone === "ok") {
@@ -330,9 +330,7 @@ export function NotificationSettings(): React.ReactElement {
         {(prefs.level === "all" || prefs.level === "primary") && (
           <div className="nt-block">
             <span className="nt-label">Lanes</span>
-            <span className="nt-hint">
-              Whisk files mail into lanes. Turn one on to hear about it, off to never.
-            </span>
+            <span className="nt-hint">{__BRAND__.name + " files mail into lanes. Turn one on to hear about it, off to never."}</span>
             <div className="nt-lanes">
               {CATEGORIES.map((c) => {
                 const override = prefs.lanes[c.id as CategoryId];
@@ -453,7 +451,7 @@ export function NotificationSettings(): React.ReactElement {
               <Switch on={prefs.sound} onChange={(sound) => set({ sound })} label="Sound" />
             </div>
             <div className="nt-row">
-              <span>Show a banner even while Whisk is open</span>
+              <span>{"Show a banner even while " + __BRAND__.name + " is open"}</span>
               <Switch
                 on={prefs.whenFocused}
                 onChange={(whenFocused) => set({ whenFocused })}

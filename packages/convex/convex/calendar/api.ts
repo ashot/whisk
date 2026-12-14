@@ -35,6 +35,7 @@ export type ParsedEvent = {
   my_response?: ResponseStatus;
   recurring_event_id?: string;
   recurring?: boolean;
+  source_calendar?: string;
 };
 
 export type ParsedCalendar = {
@@ -102,6 +103,7 @@ export type GoogleEvent = {
   };
   eventType?: string;
   recurrence?: string[];
+  extendedProperties?: { private?: Record<string, string> };
 };
 
 // ---------------------------------------------------------------------------
@@ -226,14 +228,26 @@ export function parseGoogleEvent(
     my_response: me ? parseResponse(me.response_status) : undefined,
     recurring_event_id: event.recurringEventId,
     recurring: event.recurrence?.length ? true : undefined,
+    source_calendar: copiedFrom(event),
   };
+}
+
+/**
+ * The calendar an event is a busy-block copy of. Notion Calendar (formerly
+ * Cron) links calendars by writing a copy of every event into the others and
+ * marks each copy in its private properties. It does not always remove the
+ * copy when the original goes, so the copy can outlive it.
+ */
+function copiedFrom(event: GoogleEvent): string | undefined {
+  const props = event.extendedProperties?.private;
+  return props?.["cron.calendarSync"] === "true" ? props["cron.syncOriginalCalendarId"] || undefined : undefined;
 }
 
 export function providerEventPatch(event: ParsedEvent): ParsedEvent {
   return {
     ical_uid: undefined, description: undefined, location: undefined, html_link: undefined,
     conference_url: undefined, native_conference_url: undefined, organizer: undefined,
-    my_response: undefined, recurring_event_id: undefined, recurring: undefined,
+    my_response: undefined, recurring_event_id: undefined, recurring: undefined, source_calendar: undefined,
     ...event,
   };
 }

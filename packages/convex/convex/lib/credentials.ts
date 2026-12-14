@@ -105,16 +105,20 @@ export async function resealLegacyCredential(
 
 type TokenPair = Pick<Doc<"credentials">, "access_token" | "refresh_token">;
 
+// A brokered account (accounts.broker) holds no refresh token: both helpers
+// pass its absence through.
 export async function sealTokens(accountId: Id<"accounts">, pair: TokenPair): Promise<TokenPair> {
   return {
     access_token: await sealCredential(pair.access_token, accountId, "access_token"),
-    refresh_token: await sealCredential(pair.refresh_token, accountId, "refresh_token"),
+    refresh_token:
+      pair.refresh_token === undefined ? undefined : await sealCredential(pair.refresh_token, accountId, "refresh_token"),
   };
 }
 
 export async function openTokens(accountId: Id<"accounts">, pair: TokenPair): Promise<TokenPair> {
   return {
     access_token: await openCredential(pair.access_token, accountId, "access_token"),
-    refresh_token: await openCredential(pair.refresh_token, accountId, "refresh_token"),
+    refresh_token:
+      pair.refresh_token === undefined ? undefined : await openCredential(pair.refresh_token, accountId, "refresh_token"),
   };
 }

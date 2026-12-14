@@ -42,7 +42,7 @@ export function useAppUpdate(): AppUpdate | null {
       bridge.onUpdateStatus((u) => {
         if (u.status !== "ready") return;
         setUpdate({
-          text: u.version ? `Whisk ${u.version} is ready` : "A new Whisk is ready",
+          text: u.version ? __BRAND__.name + ` ${u.version} is ready` : "A new " + __BRAND__.name + " is ready",
           action: "Restart",
           run: () => void bridge.restartForUpdate(),
         });
@@ -55,7 +55,7 @@ export function useAppUpdate(): AppUpdate | null {
     const check = async () => {
       if (done || document.hidden || !(await webIsStale(entry))) return;
       done = true;
-      setUpdate({ text: "A new version of Whisk is out", action: "Reload", run: () => location.reload() });
+      setUpdate({ text: "A new version of " + __BRAND__.name + " is out", action: "Reload", run: () => location.reload() });
     };
     const timer = setInterval(check, CHECK_MS);
     document.addEventListener("visibilitychange", check);

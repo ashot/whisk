@@ -1,3 +1,5 @@
 [test]
 # Whisk's own tests; the vendored platform packages carry their own suites.
 root = "packages"
+# __BRAND__ for packages/web sources (packages/web/brand.config.ts).
+preload = ["./packages/web/brand.preload.ts"]

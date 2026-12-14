@@ -81,6 +81,16 @@ describe("calendar authenticated dispatch", () => {
     await expect(dispatch(f, "updateEvent", { google_id: made.google_id, patch: { summary: "No" } })).rejects.toThrow("deleted");
     expect((await queueRows(f.t)).every(r => r.status === "done")).toBe(true);
   });
+  test("one occurrence of a repeating event can be edited and deleted on its own", async () => {
+    const f = await fixture();
+    const made = await create(f, { client_id: "series-occurrence" });
+    await f.t.run(ctx => ctx.db.patch(made.event_id, { recurring_event_id: "series" }));
+    await dispatch(f, "updateEvent", { google_id: made.google_id, patch: { summary: "Moved this week" } });
+    expect(await event(f.t, made.event_id)).toMatchObject({ summary: "Moved this week", recurring_event_id: "series" });
+    await dispatch(f, "deleteEvent", { google_id: made.google_id });
+    expect((await event(f.t, made.event_id)).deleted).toBe(true);
+    expect(await queueRows(f.t)).toHaveLength(3);
+  });
   test("rejects missing auth, account crossing, and cross-calendar aliases", async () => {
     const f = await fixture();
     const second = await fixture("demo", f.t);
@@ -101,9 +111,9 @@ describe("calendar authenticated dispatch", () => {
     await expect(create(f)).rejects.toThrow("read-only");
     await expect(dispatch(f, "deleteEvent", { google_id: made.google_id })).rejects.toThrow("organizer");
     await f.t.run(ctx => ctx.db.patch(f.calendarId, { access_role: "owner" }));
-    await f.t.run(ctx => ctx.db.patch(made.event_id, { recurring_event_id: "series" }));
-    await expect(dispatch(f, "updateEvent", { google_id: made.google_id, patch: { summary: "No" } })).rejects.toThrow("non-recurring");
-    await f.t.run(ctx => ctx.db.patch(made.event_id, { recurring_event_id: undefined, organizer: { email: "other@example.org" } }));
+    await f.t.run(ctx => ctx.db.patch(made.event_id, { recurring: true }));
+    await expect(dispatch(f, "updateEvent", { google_id: made.google_id, patch: { summary: "No" } })).rejects.toThrow("organizer");
+    await f.t.run(ctx => ctx.db.patch(made.event_id, { recurring: undefined, organizer: { email: "other@example.org" } }));
     await expect(dispatch(f, "deleteEvent", { google_id: made.google_id })).rejects.toThrow("organizer");
     await expect(create(f, { start: 2, end: 1 })).rejects.toThrow("times");
     await expect(create(f, { attendees: ["oops"] })).rejects.toThrow("email");

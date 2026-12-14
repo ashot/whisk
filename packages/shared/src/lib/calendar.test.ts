@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   addCalendarDays,
+  bookedMinutes,
   calendarGuests,
   calendarKey,
   calendarPreferences,
   calendarVisible,
-  conflictingEvents,
   defaultEventTime,
   editableEvent,
   eventOnDay,
@@ -19,6 +19,7 @@ import {
   meetingProvider,
   safeCalendarUrl,
   utcDayStamp,
+  withoutCopies,
 } from "./calendar";
 import type { Calendar, CalendarEvent } from "./calendarTypes";
 
@@ -149,12 +150,15 @@ describe("calendar feed and creation", () => {
       calendarPreferences({ hiddenCalendars: [4, "a:work"] }).hiddenCalendars,
     ).toEqual(["a:work"]);
   });
-  test("editing requires organizer ownership, writer access and no recurrence", () => {
+  test("editing requires organizer ownership and writer access; occurrences of a series are editable", () => {
     const own = event(at("10:00"), at("11:00"), {
       organizer: { email: "me", self: true },
     });
     expect(editableEvent(own, calendar)).toBe(true);
     expect(editableEvent({ ...own, recurring: true }, calendar)).toBe(false);
+    expect(
+      editableEvent({ ...own, recurring_event_id: "series" }, calendar),
+    ).toBe(true);
     expect(editableEvent(own, { ...calendar, access_role: "reader" })).toBe(
       false,
     );
@@ -200,14 +204,24 @@ describe("calendar labels", () => {
     expect(eventRelative(event(at("11:00", "2026-09-08"), at("12:00", "2026-09-08")), now)).toBe("In 4 days");
     expect(eventRelative(event(utcDayStamp("2026-09-04"), utcDayStamp("2026-09-05"), { all_day: true }), now)).toBeNull();
   });
-  test("flags overlapping events but never declined ones", () => {
+  test("counts booked time once across overlaps and skips declined and all-day events", () => {
     const rows = [
       event(at("09:00"), at("10:00"), { _id: "a" }),
       event(at("09:30"), at("10:30"), { _id: "b" }),
-      event(at("10:30"), at("11:00"), { _id: "c" }),
-      event(at("10:45"), at("11:15"), { _id: "d", my_response: "declined" }),
+      event(at("12:00"), at("12:15"), { _id: "c" }),
+      event(at("13:00"), at("15:00"), { _id: "d", my_response: "declined" }),
       event(utcDayStamp("2026-09-04"), utcDayStamp("2026-09-05"), { _id: "e", all_day: true }),
+      event(at("23:00"), at("01:00", "2026-09-05"), { _id: "f" }),
     ];
-    expect([...conflictingEvents(rows, "2026-09-04")].sort()).toEqual(["a", "b"]);
+    expect(bookedMinutes(rows, "2026-09-04")).toBe(90 + 15 + 60);
+    expect(bookedMinutes(rows, "2026-09-05")).toBe(60);
+  });
+  test("hides a linked copy only while its original calendar is connected", () => {
+    const personal: Calendar = { ...calendar, _id: "p", account_id: "b", google_id: "me@personal.com" };
+    const copy = event(at("17:30"), at("18:45"), { _id: "busy", summary: "Busy", source_calendar: "me@personal.com" });
+    const own = event(at("09:00"), at("10:00"), { _id: "own" });
+    expect(withoutCopies([copy, own], [calendar, personal]).map((e) => e._id)).toEqual(["own"]);
+    expect(withoutCopies([copy, own], [calendar]).map((e) => e._id)).toEqual(["busy", "own"]);
+    expect(withoutCopies([copy], [calendar, { ...personal, deleted: true }])).toEqual([copy]);
   });
 });

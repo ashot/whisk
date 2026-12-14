@@ -227,10 +227,14 @@ export const sealCredentials = internalMutation({
     const page = await ctx.db.query("credentials").paginate({ cursor: cursor ?? null, numItems: 100 });
     let sealed = 0;
     for (const row of page.page) {
-      if (isSealed(row.access_token) && isSealed(row.refresh_token)) continue;
+      // A brokered account's row has no refresh token to seal.
+      const refresh = row.refresh_token;
+      if (isSealed(row.access_token) && (refresh === undefined || isSealed(refresh))) continue;
       await ctx.db.patch(row._id, {
         access_token: await resealLegacyCredential(row.access_token, row.account_id, "access_token"),
-        refresh_token: await resealLegacyCredential(row.refresh_token, row.account_id, "refresh_token"),
+        ...(refresh === undefined
+          ? {}
+          : { refresh_token: await resealLegacyCredential(refresh, row.account_id, "refresh_token") }),
       });
       sealed++;
     }
@@ -254,7 +258,7 @@ export const unsealedCredentials = internalQuery({
     let total = 0;
     for (const row of await ctx.db.query("credentials").collect()) {
       total++;
-      if (!isSealed(row.access_token) || !isSealed(row.refresh_token)) unsealed++;
+      if (!isSealed(row.access_token) || (row.refresh_token !== undefined && !isSealed(row.refresh_token))) unsealed++;
     }
     return { total, unsealed };
   },

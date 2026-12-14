@@ -20,6 +20,7 @@ import type { Thread } from "@mail/shared/src/store/types";
 import { PUSH_POLL_MS, newMailPushes, pushesWantingSummary, wallClock } from "./lib/pushPlan";
 import { viewerUserId } from "./lib/auth";
 import { liveFilters } from "./filters";
+import { lensesFromPrefs } from "@mail/shared/src/lib/lenses";
 
 type Plan = { devices: PushTarget[]; messages: PushMessage[]; summarize?: string[] };
 
@@ -86,6 +87,8 @@ export const planNewMail = internalQuery({
       prefs,
       me: account,
       clusters,
+      // Important always comes first.
+      importantCutoff: lensesFromPrefs(state?.prefs as Parameters<typeof lensesFromPrefs>[0])[0].cutoff,
       now: wallClock(new Date(), phones.find((p) => p.time_zone)?.time_zone),
       summaries,
     };

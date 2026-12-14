@@ -4,8 +4,9 @@ import {
   calendarKey,
   calendarPreferences,
   calendarVisible,
-  conflictingEvents,
+  withoutCopies,
   defaultEventTime,
+  bookedMinutes,
   eventDuration,
   eventsForDay,
   eventTimeLabel,
@@ -95,6 +96,14 @@ export function Calendar(): React.ReactElement {
       calendarKey(calendar.account_id, calendar.google_id),
     ),
   );
+  // Primary calendars are named after their account, but secondary ones
+  // like "Personal" can repeat across accounts; only then is the email worth
+  // printing on each row.
+  const sharedNames = new Set(
+    visible
+      .map((calendar) => calendar.summary)
+      .filter((name, index, names) => names.indexOf(name) !== index),
+  );
   const events = useMemo(
     () =>
       Object.values(state.events).filter(
@@ -102,7 +111,7 @@ export function Calendar(): React.ReactElement {
       ),
     [state.events],
   );
-  const shownEvents = events.filter((event) =>
+  const shownEvents = withoutCopies(events, calendars).filter((event) =>
     visibleKeys.has(calendarKey(event.account_id, event.calendar_google_id)),
   );
   const days = Array.from({ length: count }, (_, index) =>
@@ -600,7 +609,7 @@ export function Calendar(): React.ReactElement {
               );
             }
             const rows = eventsForDay(shownEvents, day);
-            const clashes = conflictingEvents(shownEvents, day);
+            const booked = bookedMinutes(rows, day);
             const gaps = writable.length
               ? freeSlots(shownEvents, day, now)
               : [];
@@ -662,6 +671,11 @@ export function Calendar(): React.ReactElement {
                         weekday
                       )}
                     </span>
+                    {booked > 0 && (
+                      <small title="Time booked in timed events">
+                        {eventDuration({ start: 0, end: booked * 60_000 })} busy
+                      </small>
+                    )}
                   </header>
                   <div className="calendar-day-body">
                     {!rows.length && !gaps.length && (
@@ -684,6 +698,10 @@ export function Calendar(): React.ReactElement {
                           <button
                             key={`gap-${index}`}
                             className="calendar-gap"
+                            style={{
+                              ["--minutes" as string]:
+                                (entry.gap.end - entry.gap.start) / 60_000,
+                            }}
                             aria-label={`New event on ${day} at ${clock.format(entry.gap.start)}, ${eventDuration(entry.gap)} free`}
                             onClick={() => create(day, entry.gap)}
                           >
@@ -723,9 +741,13 @@ export function Calendar(): React.ReactElement {
                       const fromBefore =
                         !event.all_day && event.start < localDayStart(day);
                       const tags = [
-                        clashes.has(event._id) && !past && "Conflict",
                         fromBefore && "Continues",
                       ].filter(Boolean);
+                      const minutes = event.all_day
+                        ? 0
+                        : (Math.min(event.end, localDayStart(day) + 86_400_000) -
+                            Math.max(event.start, localDayStart(day))) /
+                          60_000;
                       const response =
                         event.my_response === "needsAction"
                           ? "Reply needed"
@@ -752,6 +774,7 @@ export function Calendar(): React.ReactElement {
                           style={{
                             ["--calendar-color" as string]:
                               calendar.color || "var(--m-accent)",
+                            ["--minutes" as string]: minutes,
                           }}
                         >
                           <button
@@ -797,17 +820,14 @@ export function Calendar(): React.ReactElement {
                                   </b>
                                 )}
                                 {tags.map((tag) => (
-                                  <b
-                                    className={`calendar-tag${tag === "Conflict" ? " is-conflict" : ""}`}
-                                    key={String(tag)}
-                                  >
+                                  <b className="calendar-tag" key={String(tag)}>
                                     {tag}
                                   </b>
                                 ))}
                                 <span className="calendar-event-where">
                                   {[
                                     calendar.summary,
-                                    accounts.length > 1 &&
+                                    sharedNames.has(calendar.summary) &&
                                       state.accounts[event.account_id]?.email,
                                     locationLabel(event.location),
                                   ]

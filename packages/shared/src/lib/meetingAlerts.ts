@@ -3,7 +3,7 @@ import type {
   CalendarEvent,
   CalendarPreferences,
 } from "./calendarTypes";
-import { calendarKey, calendarVisible } from "./calendar";
+import { calendarKey, calendarVisible, withoutCopies } from "./calendar";
 import { inQuietHours, type NotificationPrefs } from "./notifications";
 
 export function meetingPreferences(prefs: CalendarPreferences) {
@@ -36,7 +36,7 @@ export function upcomingMeetings(
       .map((c) => calendarKey(c.account_id, c.google_id)),
   );
   const seen = new Set<string>();
-  return events
+  return withoutCopies(events, calendars)
     .filter(
       (e) =>
         !e.deleted &&

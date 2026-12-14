@@ -45,7 +45,7 @@ export function Memories(): React.ReactElement {
     const trimmed = text.trim();
     if (!trimmed) return;
     useMailStore.getState().addMemory({ text: trimmed });
-    useMailStore.getState().pushToast("Whisk will remember");
+    useMailStore.getState().pushToast(__BRAND__.name + " will remember");
     setText("");
   };
 
@@ -56,7 +56,7 @@ export function Memories(): React.ReactElement {
           className="palette-input"
           autoFocus
           value={text}
-          placeholder="Teach Whisk something… (Enter to save)"
+          placeholder={"Teach " + __BRAND__.name + " something… (Enter to save)"}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown" || (e.key === "j" && !text)) {
@@ -76,10 +76,7 @@ export function Memories(): React.ReactElement {
         />
         <div className="palette-list memories-list">
           {rows.length === 0 && (
-            <div className="palette-empty">
-              Nothing yet. Whisk learns from your sent mail, your corrections,
-              and whatever you write above.
-            </div>
+            <div className="palette-empty">{"Nothing yet. " + __BRAND__.name + " learns from your sent mail, your corrections, and whatever you write above."}</div>
           )}
           {rows.map(({ header, memory }, i) => (
             <React.Fragment key={memory._id}>
@@ -111,9 +108,7 @@ export function Memories(): React.ReactElement {
           ))}
         </div>
         <div className="picker-foot">
-          <KeyCap spec="cmd+backspace" /> forget · everything here is all Whisk
-          knows about you
-        </div>
+          <KeyCap spec="cmd+backspace" />{" forget · everything here is all " + __BRAND__.name + " knows about you"}</div>
       </div>
     </div>
   );

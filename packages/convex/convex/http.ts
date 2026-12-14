@@ -4,6 +4,7 @@ import { authStart, oauthCallback } from "./gmail/oauth";
 import { attachmentDownload } from "./gmail/attachments";
 import { receive as gmailPush } from "./gmail/watch";
 import { exchange as appTokenExchange } from "./connect";
+import { session as unionSession } from "./union";
 
 const http = httpRouter();
 
@@ -30,5 +31,9 @@ http.route({ path: "/gmail/push", method: "POST", handler: gmailPush });
 // A connected app's server trades a one-time code from whisk.email/connect
 // for an app token (see connect.ts). Server to server: no CORS.
 http.route({ path: "/apps/token", method: "POST", handler: appTokenExchange });
+
+// Union's backend asks for a member's Whisk session (union.ts), proving
+// itself with UNION_MAIL_WHISK_SECRET. Server to server: no CORS.
+http.route({ path: "/union/session", method: "POST", handler: unionSession });
 
 export default http;

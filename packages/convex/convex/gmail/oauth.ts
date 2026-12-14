@@ -5,6 +5,7 @@ import {
   internalMutation,
   internalQuery,
   mutation,
+  QueryCtx,
 } from "../_generated/server";
 import { internal } from "../_generated/api";
 import { Doc, Id } from "../_generated/dataModel";
@@ -17,6 +18,7 @@ import {
   mintToken,
 } from "../lib/auth";
 import { openCredential, openTokens, sealCredential, sealTokens } from "../lib/credentials";
+import { UNION_BROKER, type UnionBroker } from "../lib/union";
 import {
   exchangeCodeForTokens,
   fetchUserInfo,
@@ -438,18 +440,34 @@ export const completeConnect = internalMutation({
   },
 });
 
-/** Internal only — credentials never leave the backend. */
+/**
+ * Internal only — credentials never leave the backend. A brokered account
+ * (accounts.broker) also names its broker, and answers even before its first
+ * token is cached: the broker, not a stored refresh token, is its source.
+ */
 export const credentialsFor = internalQuery({
   args: { accountId: v.id("accounts") },
-  handler: async (ctx, { accountId }) => {
+  handler: async (
+    ctx,
+    { accountId },
+  ): Promise<{ access_token?: string; refresh_token?: string; expiry: number; broker?: UnionBroker } | null> => {
     const row = await ctx.db
       .query("credentials")
       .withIndex("by_account", (q) => q.eq("account_id", accountId))
       .unique();
-    if (!row) return null;
-    return { ...(await openTokens(accountId, row)), expiry: row.expiry };
+    const broker = await brokerFor(ctx, accountId);
+    if (!row) return broker ? { expiry: 0, broker } : null;
+    return { ...(await openTokens(accountId, row)), expiry: row.expiry, ...(broker ? { broker } : {}) };
   },
 });
+
+async function brokerFor(ctx: QueryCtx, accountId: Id<"accounts">): Promise<UnionBroker | undefined> {
+  const account = await ctx.db.get(accountId);
+  if (account?.broker !== UNION_BROKER || !account.user_id) return undefined;
+  const user = await ctx.db.get(account.user_id);
+  if (!user?.union_user_id) return undefined;
+  return { kind: UNION_BROKER, union_user_id: user.union_user_id, email: account.email };
+}
 
 export const storeCredentials = internalMutation({
   args: {
@@ -457,18 +475,29 @@ export const storeCredentials = internalMutation({
     access_token: v.string(),
     refresh_token: v.optional(v.string()),
     expiry: v.number(),
+    // What the broker says the grant covers, for a brokered account.
+    scopes: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
     const row = await ctx.db
       .query("credentials")
       .withIndex("by_account", (q) => q.eq("account_id", args.accountId))
       .unique();
-    if (!row) throw new Error("No credentials row to update");
+    if (args.scopes) await ctx.db.patch(args.accountId, { scopes: args.scopes });
+    const access_token = await sealCredential(args.access_token, args.accountId, "access_token");
+    if (!row) {
+      // A brokered account's first token: its row is only a cache.
+      const account = await ctx.db.get(args.accountId);
+      if (account?.broker !== UNION_BROKER) throw new Error("No credentials row to update");
+      await ctx.db.insert("credentials", { account_id: args.accountId, access_token, expiry: args.expiry });
+      return;
+    }
+    // A refresh response omits refresh_token; keep the one we have (sealing
+    // it in the bound form too if the migration has not reached this row).
+    const refresh = args.refresh_token ?? row.refresh_token;
     await ctx.db.patch(row._id, {
-      access_token: await sealCredential(args.access_token, args.accountId, "access_token"),
-      // A refresh response omits refresh_token; keep the one we have (sealing
-      // it in the bound form too if the migration has not reached this row).
-      refresh_token: await sealCredential(args.refresh_token ?? row.refresh_token, args.accountId, "refresh_token"),
+      access_token,
+      ...(refresh === undefined ? {} : { refresh_token: await sealCredential(refresh, args.accountId, "refresh_token") }),
       expiry: args.expiry,
     });
   },

@@ -1,5 +1,9 @@
 /* The floating meeting card. The window is transparent; the cards carry the
-   surface, and the window's padding leaves room for their shadow. */
+   surface, and the window's padding leaves room for their shadow. No
+   -webkit-app-region drag here: Electron doesn't move drag regions while a
+   transform animates, so the slide-in left the close button's no-drag hole
+   off to the right and the first clicks on × dragged the window instead. The
+   shell pins the window top right anyway (placeCard in desktop/main.js). */
 html,
 body {
   margin: 0;
@@ -29,7 +33,6 @@ body {
     0 1px 2px #0000000f,
     0 12px 36px #00000029;
   overflow: hidden;
-  -webkit-app-region: drag;
 }
 /* The calendar's own color down the left edge. */
 .meeting::before {
@@ -40,10 +43,6 @@ body {
   border-radius: 4px;
   background: var(--calendar);
 }
-.meeting button {
-  -webkit-app-region: no-drag;
-}
-
 .meeting-top {
   display: flex;
   align-items: center;
@@ -91,7 +90,6 @@ body {
   -webkit-box-orient: vertical;
   overflow: hidden;
   cursor: pointer;
-  -webkit-app-region: no-drag;
 }
 .meeting-meta {
   margin: 0;

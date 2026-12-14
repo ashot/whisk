@@ -32,7 +32,34 @@ export type AiClient = {
   previewLens: (input: { name: string; policy: string; accountId?: string; limit?: number }) => Promise<Array<{ thread_gmail_id: string; score: number; why: string }>>;
   /** Dry run: the recent threads a privacy rule would make private, and why. */
   previewPrivacy: (input: { text: string; limit?: number }) => Promise<Array<{ account_id: string; thread_gmail_id: string; subject: string; from: string; why: string }>>;
+  /** A lens description rewritten to cover threads the person just placed
+   *  by hand; null when it should stay as it is. */
+  learnLens: (input: {
+    name: string;
+    policy: string;
+    belongs: boolean;
+    examples: Array<{ from: string; subject: string; snippet: string; why?: string }>;
+    accountId?: string;
+  }) => Promise<{ policy: string; change: string } | null>;
 };
+
+/** The AI client over the server's Convex actions, for any platform: `run`
+ *  calls one action by its path ("ai/actions:previewLens"), and the login
+ *  token is read at call time. */
+export function serverAiClient(run: (path: string, args: Record<string, unknown>) => Promise<any>, token: () => string | undefined): AiClient {
+  const call = (path: string, args: Record<string, unknown>) => run(path, { token: token(), ...args });
+  return {
+    parseFilter: ({ text, accountId }) => call("ai/actions:parseFilter", { text, accountId }),
+    previewFilter: ({ condition, accountId, limit }) => call("ai/actions:previewFilter", { condition, accountId, limit }),
+    previewLens: ({ name, policy, accountId, limit }) => call("ai/actions:previewLens", { name, policy, accountId, limit }),
+    previewPrivacy: ({ text, limit }) => call("ai/privacy:previewPrivacy", { text, limit }),
+    learnLens: ({ name, policy, belongs, examples, accountId }) => call("ai/actions:learnLens", { name, policy, belongs, examples, accountId }),
+    draftReply: ({ threadGmailId, accountId, instruction }) => call("ai/actions:draftReply", { threadGmailId, accountId, instruction }),
+    summarizeThread: ({ threadGmailId, accountId, timeoutMs, latest }) =>
+      call("ai/actions:summarizeThread", { threadGmailId, accountId, timeoutMs, latest }),
+    suggestReplies: ({ threadGmailId, accountId }) => call("ai/actions:suggestReplies", { threadGmailId, accountId }),
+  };
+}
 
 let client: AiClient | null = null;
 

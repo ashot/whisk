@@ -18,7 +18,9 @@ export const LENS_MODEL = "claude-sonnet-5-5";
  *  Haiku-like cost: low effort, small batches. */
 export const PRIVACY_MODEL = "claude-sonnet-5-5";
 
-let client: Anthropic | null = null;
+// Kept per key: a warm process outlives a key rotation, and a client built
+// with the old key would keep using it.
+let client: { key: string; api: Anthropic } | null = null;
 
 export function anthropic(): Anthropic {
   const key = process.env.ANTHROPIC_API_KEY;
@@ -27,8 +29,8 @@ export function anthropic(): Anthropic {
       "AI is not configured on this deployment (ANTHROPIC_API_KEY missing)",
     );
   }
-  if (!client) client = new Anthropic({ apiKey: key });
-  return client;
+  if (client?.key !== key) client = { key, api: new Anthropic({ apiKey: key }) };
+  return client.api;
 }
 
 export function aiConfigured(): boolean {

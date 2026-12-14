@@ -25,8 +25,7 @@ export function TopicSettings(): React.ReactElement {
       <div className="settings-row">
         <div>
           <div className="nt-master-title">Group new mail as it arrives</div>
-          <p className="nt-hint">
-            Whisk reads new inbox mail and files it into topics. Press <KeyCap spec="v" /> in the inbox to see them. Off, the inbox stays as it is until you regroup.
+          <p className="nt-hint">{__BRAND__.name + " reads new inbox mail and files it into topics. Press "}<KeyCap spec="v" /> in the inbox to see them. Off, the inbox stays as it is until you regroup.
           </p>
         </div>
         <button type="button" className={`nt-switch${on ? " is-on" : ""}`} role="switch" aria-label="Group new mail as it arrives" aria-checked={on} onClick={() => { st.setClientPref("clustering", { ...settings, enabled: !on }); if (!on) accounts.forEach((a) => st.regroupClusters({ fresh: false, account_id: a._id })); }}>

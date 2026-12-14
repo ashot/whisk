@@ -48,15 +48,30 @@ Notifications.setNotificationHandler({
 });
 
 let registered: string | null = null;
+// The device token this install last handed over. Asking iOS for the token
+// makes it announce the token to every push token listener, so the listener
+// below must ignore the token it already knows or it re-registers forever.
+let deviceToken: string | null = null;
+// One registration at a time: a foreground, a rotation and a test can all ask
+// at once, and each would otherwise run its own round trip.
+let registering: Promise<void> | null = null;
 
-/** Ask for permission and hand this phone's token to the server. Runs on
- *  every launch while signed in; a token that did not change is cheap to
- *  send again, and a phone that changed hands moves to its new owner. */
 function easProjectId(): string | undefined {
   return Constants.easConfig?.projectId ?? Constants.expoConfig?.extra?.eas?.projectId;
 }
 
-async function register(authToken: string): Promise<void> {
+/** Ask for permission and hand this phone's token to the server. Runs on
+ *  every launch and foreground while signed in; a token that did not change
+ *  is cheap to send again, and a phone that changed hands moves to its new
+ *  owner. */
+export function register(authToken: string): Promise<void> {
+  registering ??= registerOnce(authToken).finally(() => {
+    registering = null;
+  });
+  return registering;
+}
+
+async function registerOnce(authToken: string): Promise<void> {
   if (!Device.isDevice) return; // the simulator has no push token
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("mail", { name: "New mail", importance: Notifications.AndroidImportance.HIGH });
@@ -72,8 +87,12 @@ async function register(authToken: string): Promise<void> {
   let { status } = await Notifications.getPermissionsAsync();
   if (status !== "granted") ({ status } = await Notifications.requestPermissionsAsync());
   if (status !== "granted") return;
+  // Fetch the device token once and hand it to Expo, which would otherwise
+  // ask iOS a second time.
+  const device = await Notifications.getDevicePushTokenAsync();
+  deviceToken = String(device.data);
   const projectId = easProjectId();
-  const token = (await Notifications.getExpoPushTokenAsync(projectId ? { projectId } : undefined)).data;
+  const token = (await Notifications.getExpoPushTokenAsync({ devicePushToken: device, ...(projectId ? { projectId } : {}) })).data;
   await convexClient().mutation(api.devices.registerPush, {
     token: authToken,
     push_token: token,
@@ -81,6 +100,12 @@ async function register(authToken: string): Promise<void> {
     time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
   registered = token;
+}
+
+/** A device token the OS announced: register again only when it rotated. */
+export function onDevicePushToken(authToken: string, announced: { data: unknown }): Promise<void> | undefined {
+  if (String(announced.data) === deviceToken) return;
+  return register(authToken);
 }
 
 /** Settings "Send a test": one banner, no new mail required. */
@@ -182,8 +207,8 @@ export function usePushNotifications(): void {
     });
     // The listener reports the native device token, which Expo cannot send
     // to; a rotation is the cue to fetch and register the Expo token again.
-    const sub = Notifications.addPushTokenListener(() => {
-      register(authToken).catch((e) => console.warn("[push] token update failed", e));
+    const sub = Notifications.addPushTokenListener((t) => {
+      onDevicePushToken(authToken, t)?.catch((e) => console.warn("[push] token update failed", e));
     });
     return () => {
       app.remove();

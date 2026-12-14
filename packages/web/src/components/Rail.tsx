@@ -14,6 +14,7 @@ import {
 } from "../store/selectors";
 import { CATEGORIES } from "@mail/shared/src/lib/categories";
 import { gmailAuthUrl, openGmailAuth } from "../sync/ConvexSync";
+import { BrandImage } from "../union/BrandImage";
 import { useLocalAuth } from "../sync/localAuth";
 import { initials } from "../lib/format";
 import { currentTheme, toggleTheme } from "../lib/theme";
@@ -235,7 +236,8 @@ export function Rail(): React.ReactElement {
 
   const primaryNav: NavItem[] = [
     { view: "inbox", name: "Inbox", keys: "g i", count: inboxUnread },
-    { view: "calendar", name: "Calendar", keys: "g e" },
+    // Union Mail asks Google for no calendar access yet: no Calendar view.
+    ...(__BRAND__.embedded ? [] : [{ view: "calendar" as const, name: "Calendar", keys: "g e" }]),
     { view: "sweep", name: "Sweep", keys: "g c" },
     { view: "starred", name: "Starred", keys: "g s" },
     ...(laterCount > 0
@@ -274,10 +276,14 @@ export function Rail(): React.ReactElement {
       <div className="rail-brand">
         {/* U+FE0E pins the text presentation — bare ✉ renders as a colour
             emoji on some platforms and breaks the typeset look. */}
-        <span className="rail-brand-mark" aria-hidden>
-          {"✉︎"}
-        </span>
-        <span className="rail-brand-name">Whisk</span>
+        {__BRAND__.markSrc ? (
+          <BrandImage className="rail-brand-mark" />
+        ) : (
+          <span className="rail-brand-mark" aria-hidden>
+            {__BRAND__.markGlyph}
+          </span>
+        )}
+        <span className="rail-brand-name">{__BRAND__.name}</span>
         <ThemeToggle />
       </div>
 

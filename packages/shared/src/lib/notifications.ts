@@ -9,6 +9,8 @@
 import type { CategoryId } from "./categories";
 import type { Address, Thread } from "../store/types";
 import { isOwnAddress, type Sender } from "./sendAs";
+import { productName } from "../env";
+import { DEFAULT_CUTOFF, IMPORTANT, inLens, lensJudged } from "./lenses";
 
 export type NotifyLevel = "all" | "primary" | "vip" | "none";
 export type PreviewLevel = "full" | "sender" | "none";
@@ -184,7 +186,22 @@ export type NotifyContext = {
   assumeNew?: boolean;
   /** The person's topics; a thread in a muted one never interrupts. */
   clusters?: Record<string, { hidden?: boolean; deleted?: boolean; parent_id?: string }>;
+  /** The cutoff of the person's Important lens. Absent = the default. */
+  importantCutoff?: number;
 };
+
+/** Gmail's own tabs other than Primary. Mail Gmail filed there is a
+ *  company's system talking, so before the model has judged a thread it
+ *  stays quiet rather than buzzing on a guess. */
+const GMAIL_BULK_TABS = ["CATEGORY_UPDATES", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"];
+
+/** Whether a thread with no lane is the person's real correspondence: in
+ *  Important once the model (or the person) has judged it, else in Gmail's
+ *  Primary tab. */
+function isPrimaryMail(t: Thread, importantCutoff = DEFAULT_CUTOFF): boolean {
+  if (lensJudged(t, IMPORTANT)) return inLens(t, { id: IMPORTANT, cutoff: importantCutoff });
+  return !t.label_ids.some((l) => GMAIL_BULK_TABS.includes(l));
+}
 
 /**
  * Should this thread interrupt? Order matters: mute beats everything, VIP
@@ -224,8 +241,11 @@ export function shouldNotify(t: Thread, ctx: NotifyContext): NotifyDecision {
     if (override === false) return no("lane");
     return prefs.level === "all" ? yes("level") : no("level");
   }
-  // Primary: an override of `false` on nothing cannot exist, so level decides.
-  return yes("level");
+  if (prefs.level === "all") return yes("level");
+  // Primary means what the Important tab shows. Unplaced mail the model has
+  // not reached (slow, or down) falls back to Gmail's own tabs, never to
+  // "everything".
+  return isPrimaryMail(t, ctx.importantCutoff) ? yes("level") : no("level");
 }
 
 /** Title, subtitle and body for the banner, at the chosen level of
@@ -236,7 +256,7 @@ export function notificationContent(
   t: Thread,
   opts: { preview: PreviewLevel; senderLine: string; summary?: string },
 ): { title: string; subtitle?: string; body: string } {
-  if (opts.preview === "none") return { title: "Whisk", body: "New message" };
+  if (opts.preview === "none") return { title: productName(), body: "New message" };
   const title = opts.senderLine || "New mail";
   if (opts.preview === "sender") return { title, body: "New message" };
   const subject = t.subject.trim();
@@ -253,18 +273,18 @@ export function notificationContent(
 export const MODEL_WAIT_MAX_MS = 20 * 1000;
 
 /** Has the model said everything that could change what these threads earn?
- *  A thread is placed once its lane has a source (a rule and a heuristic place
+ *  A thread is placed once the Important judge has scored it and its lane has a source (a rule and a heuristic place
  *  it inside the sync itself, so most mail never waits). A filter has spoken
  *  once it has checked mail since the sync that brought these threads. */
 export function modelWorkSettled(input: {
-  threads: Array<{ category_source?: string }>;
+  threads: Array<{ category_source?: string; lens_scores?: Record<string, number>; lens_marks?: Record<string, boolean> }>;
   filters: Array<{ enabled: boolean; last_checked_at?: number }>;
   since: number;
   modelOn: boolean;
 }): boolean {
   if (!input.modelOn) return true;
   return (
-    input.threads.every((t) => !!t.category_source) &&
+    input.threads.every((t) => !!t.category_source && lensJudged(t, IMPORTANT)) &&
     input.filters.every((f) => !f.enabled || (f.last_checked_at ?? 0) >= input.since)
   );
 }
@@ -382,7 +402,7 @@ export type PermissionCopy = {
   canTest: boolean;
 };
 
-export function describePermission(state: OsNotifyState, product = "Whisk"): PermissionCopy {
+export function describePermission(state: OsNotifyState, product = productName()): PermissionCopy {
   switch (state) {
     case "showing":
       return { tone: "ok", title: `Your system is showing ${product}'s notifications`, canAsk: false, canOpenSettings: true, canTest: true };
@@ -424,7 +444,7 @@ export function describePermission(state: OsNotifyState, product = "Whisk"): Per
       return {
         tone: "neutral",
         title: "Not sure whether your system is showing them",
-        body: "Send a test and Whisk will report what actually happened.",
+        body: `Send a test and ${product} will report what actually happened.`,
         canAsk: false,
         canOpenSettings: true,
         canTest: true,

@@ -13,7 +13,7 @@ import type { JudgeRow } from "../filters";
 import { THREAD_WINDOW } from "../lib/rows";
 import { MIN_TOPIC, clusterSystem, groupCandidates, parseClusterVerdict, parseThemeVerdict, themeSystem, type LooseSender, type ThemeRow, type ThemeStream } from "./grouping";
 import { JUDGE_BATCH, JUDGE_SYSTEM, judgeView, parseJudgeVerdict } from "./judge";
-import { LENS_BATCH, LENS_INBOX_PASS, LENS_SYSTEM, lensInput, parseLensVerdict, type JudgedLens, type LensCorrection, type LensScore } from "./lenses";
+import { LEARN_SYSTEM, LENS_BATCH, LENS_INBOX_PASS, LENS_SYSTEM, learnInput, lensInput, parseLearnReply, parseLensVerdict, type JudgedLens, type LearnExample, type LensCorrection, type LensScore } from "./lenses";
 import { MAX_LENS_NAME, MAX_LENS_POLICY } from "@mail/shared/src/lib/lenses";
 import { draftSystem } from "./draft";
 import { buildSuggestPrompt, sanitizeSuggestions, normalizeForMatch } from "./suggest";
@@ -809,6 +809,35 @@ async function lensPass(
   });
   return { applied };
 }
+
+/** Learn from a hand placement: the lens description rewritten so threads
+ *  like the placed ones get the person's answer. Returns null when nothing
+ *  should change. The client saves the result as its own lens edit (lenses
+ *  are a client preference), which re-scores the inbox. */
+export const learnLens = action({
+  args: {
+    token: v.optional(v.string()),
+    accountId: v.optional(v.id("accounts")),
+    name: v.string(),
+    policy: v.string(),
+    belongs: v.boolean(),
+    examples: v.array(v.object({ from: v.string(), subject: v.string(), snippet: v.string(), why: v.optional(v.string()) })),
+  },
+  handler: async (ctx, { token, accountId, name, policy, belongs, examples }): Promise<{ policy: string; change: string } | null> => {
+    const [account] = await actionAccounts(ctx, { token, accountId, scope: "mail.organize" });
+    if (!account) throw new Error("Unauthorized: no connected accounts");
+    if (!aiConfigured() || !policy.trim() || examples.length === 0) return null;
+    await ctx.runMutation(internal.ai.filterSupport.takeModelBudget, { accountId: account._id, cost: 1 });
+    const reply = await completeJson<unknown>({
+      model: LENS_MODEL,
+      system: LEARN_SYSTEM,
+      user: learnInput({ name: name.slice(0, MAX_LENS_NAME), policy, belongs, examples: examples.slice(0, 8) as LearnExample[] }),
+      maxTokens: 3000,
+      effort: "low",
+    });
+    return parseLearnReply(reply, policy, MAX_LENS_POLICY);
+  },
+});
 
 /** Dry run of a draft description over the recent inbox: every thread's
  *  score and reason, nothing changed. The client slides its cutoff over

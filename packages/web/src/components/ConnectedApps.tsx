@@ -45,10 +45,7 @@ export function ConnectedApps(): React.ReactElement | null {
           </div>
         ))}
       </div>
-      <p className="settings-note">
-        A connected app works with your mail and calendar through Whisk, never with your Google
-        password. Revoke one to end it at once.
-      </p>
+      <p className="settings-note">{"A connected app works with your mail and calendar through " + __BRAND__.name + ", never with your Google password. Revoke one to end it at once."}</p>
     </section>
   );
 }

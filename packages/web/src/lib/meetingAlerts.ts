@@ -141,7 +141,7 @@ export async function alertMeeting(event: CalendarEvent): Promise<void> {
     if (reported) return;
     reported = true;
     console.error("Meeting reminder unavailable", error);
-    mailStore.getState().pushToast("System reminders aren’t available. Upcoming events are still shown in Whisk.", "error");
+    mailStore.getState().pushToast("System reminders aren’t available. Upcoming events are still shown in " + __BRAND__.name + ".", "error");
   });
 }
 

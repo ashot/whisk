@@ -4,7 +4,7 @@ import { useMailStore } from "../store/mailStore";
 import { KeyCap } from "./KeyCap";
 import { useRestoreFocus } from "../lib/useRestoreFocus";
 
-const GROUP_ORDER = ["Navigate", "Go to", "Accounts", "Actions", "Topics", "Whisk", "Sweep", "Select", "Compose", "Search"];
+const GROUP_ORDER = ["Navigate", "Go to", "Accounts", "Actions", "Topics", __BRAND__.name, "Sweep", "Select", "Compose", "Search"];
 
 export function HelpOverlay(): React.ReactElement {
   useRestoreFocus();

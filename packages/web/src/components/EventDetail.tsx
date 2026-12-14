@@ -20,6 +20,7 @@ import {
   calendarWrite,
   calendarWriteMessage,
 } from "../lib/calendarClient";
+import { EventNotes } from "./EventNotes";
 import {
   CalendarDialog,
   CloseIcon,
@@ -268,7 +269,7 @@ export function EventDetail({
         {event.description && (
           <section className="calendar-detail-section">
             <h3>Notes</h3>
-            <p className="calendar-notes">{event.description}</p>
+            <EventNotes text={event.description} />
           </section>
         )}
         {!!event.attendees.length && (
@@ -327,7 +328,9 @@ export function EventDetail({
             <span>
               {account.provider === "demo"
                 ? "Delete this demo event?"
-                : "Delete this event? Google Calendar will notify its guests."}
+                : event.recurring_event_id
+                  ? "Delete only this occurrence? The rest of the series stays. Google Calendar will notify its guests."
+                  : "Delete this event? Google Calendar will notify its guests."}
             </span>
             <button
               className="calendar-button is-danger"
@@ -375,7 +378,9 @@ export function EventDetail({
         ) : null}
         {(event.recurring || event.recurring_event_id) && (
           <p className="calendar-field-note">
-            Repeating event. Change the series in Google Calendar.
+            {canEdit
+              ? "Repeating event. Edits and deletes here change only this occurrence. Change the whole series in Google Calendar."
+              : "Repeating event. Change the series in Google Calendar."}
           </p>
         )}
       </div>

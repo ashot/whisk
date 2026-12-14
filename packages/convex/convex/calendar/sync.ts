@@ -136,6 +136,19 @@ export const syncAllAccounts = internalAction({
   },
 });
 
+/** Makes the next sync of every calendar a full pass, so a change to what the
+ *  parser reads reaches rows Google has not touched since. Run by hand:
+ *  `npx convex run calendar/sync:forceFullSync`. */
+export const forceFullSync = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const calendars = await ctx.db.query("calendars").collect();
+    for (const calendar of calendars) if (calendar.full_synced_at) await ctx.db.patch(calendar._id, { full_synced_at: undefined });
+    await ctx.scheduler.runAfter(0, internal.calendar.sync.syncAllAccounts, {});
+    return calendars.length;
+  },
+});
+
 export const accountsWithCalendar = internalQuery({
   args: {},
   handler: async (ctx) => (await ctx.db.query("accounts").collect())

@@ -10,6 +10,7 @@ import {
   accountsForUser,
   createAuthSession,
   hashToken,
+  secretMatches,
   loginRowsForUser,
   mintToken,
   requireUserId,
@@ -257,15 +258,7 @@ export const touchToken = internalMutation({
  * app with no secret configured matches nothing.
  */
 export async function appSecretMatches(app: ConnectedApp, presented: string): Promise<boolean> {
-  const expected = process.env[app.secretEnv];
-  if (!expected || !presented) return false;
-  const [a, b] = await Promise.all([hashToken(expected), hashToken(presented)]);
-  // Equal lengths by construction (two sha256 hex digests), compared without
-  // an early exit. @platform/crypto's timingSafeEqual is the shared home for
-  // this once it is in a platform commit that Whisk's deploy builds against.
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return a.length === b.length && diff === 0;
+  return await secretMatches(process.env[app.secretEnv], presented);
 }
 
 function json(status: number, body: unknown): Response {

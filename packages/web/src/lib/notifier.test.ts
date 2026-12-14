@@ -39,8 +39,9 @@ function thread(over: Partial<Thread> = {}): Thread {
     is_unread: true,
     is_starred: false,
     has_attachments: false,
-    // Placed inside the sync, as most mail is.
+    // Placed inside the sync, as most mail is, and judged Important.
     category_source: "heuristic",
+    lens_scores: { important: 90 },
     updated_at: 1,
     ...over,
   } as Thread;

@@ -72,8 +72,7 @@ export function CliConnect({
         {phase.kind === "ask" || phase.kind === "working" ? (
           <>
             <p className="welcome-tag">
-              <strong>{request.device}</strong> asked to use Whisk from the command line. It
-              will read and send mail as{" "}
+              <strong>{request.device}</strong>{" asked to use " + __BRAND__.name + " from the command line. It will read and send mail as"}{" "}
               {accounts.map((a, i) => (
                 <React.Fragment key={a._id}>
                   {i > 0 && ", "}

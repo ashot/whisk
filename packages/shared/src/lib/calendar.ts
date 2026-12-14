@@ -115,6 +115,23 @@ export function freeSlots(
   return slots;
 }
 
+// Minutes of a day covered by timed events the user hasn't declined, with
+// overlaps counted once.
+export function bookedMinutes(events: CalendarEvent[], day: string): number {
+  const dayStart = localDayStart(day);
+  const dayEnd = localDayStart(addCalendarDays(day, 1));
+  let cursor = dayStart;
+  let total = 0;
+  for (const event of eventsForDay(events, day)) {
+    if (event.all_day || event.my_response === "declined") continue;
+    const start = Math.max(event.start, cursor);
+    const end = Math.min(event.end, dayEnd);
+    if (end > start) total += end - start;
+    cursor = Math.max(cursor, end);
+  }
+  return Math.round(total / MINUTE);
+}
+
 export function defaultEventTime(
   day: string,
   events: CalendarEvent[],
@@ -148,7 +165,6 @@ export function editableEvent(
     !event.deleted &&
     event.status !== "cancelled" &&
     !event.recurring &&
-    !event.recurring_event_id &&
     (event.organizer?.self === true ||
       event.organizer?.email === calendar.google_id)
   );
@@ -164,6 +180,22 @@ export function calendarVisible(
     : !prefs.hiddenCalendars.includes(
         calendarKey(calendar.account_id, calendar.google_id),
       );
+}
+
+/** Drops events that copy a calendar the person has connected. Linking tools
+ *  like Notion Calendar write a "Busy" copy of each event into the other
+ *  calendars and can leave it behind after the original is deleted; with the
+ *  original's calendar here, the copy only duplicates it or outlives it. */
+export function withoutCopies<T extends CalendarEvent>(
+  events: T[],
+  calendars: Calendar[],
+): T[] {
+  const connected = new Set(
+    calendars.filter((c) => !c.deleted).map((c) => c.google_id),
+  );
+  return events.filter(
+    (e) => !e.source_calendar || !connected.has(e.source_calendar),
+  );
 }
 
 export function calendarPreferences(value: unknown): CalendarPreferences {
@@ -267,24 +299,6 @@ export function eventRelative(
   return minutes < 120
     ? `In ${eventDuration({ start: 0, end: minutes * MINUTE })}`
     : `In ${Math.round(minutes / 60)}h`;
-}
-
-/** Timed events on a day that share time with another event you have not
- *  declined. Declined events never conflict. */
-export function conflictingEvents(
-  events: CalendarEvent[],
-  day: string,
-): Set<string> {
-  const timed = eventsForDay(events, day).filter(
-    (event) => !event.all_day && event.my_response !== "declined",
-  );
-  const clashes = new Set<string>();
-  for (let i = 0; i < timed.length; i++)
-    for (let j = i + 1; j < timed.length && timed[j].start < timed[i].end; j++) {
-      clashes.add(timed[i]._id);
-      clashes.add(timed[j]._id);
-    }
-  return clashes;
 }
 
 /** A location as it reads in a list: a pasted link shows as the meeting

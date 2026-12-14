@@ -51,7 +51,7 @@ export function Palette(): React.ReactElement {
 
   const items = useMemo<Item[]>(() => {
     const st = useMailStore.getState();
-    const calendar = st.activeView === "calendar" && !st.openThreadId;
+    const calendar = !__BRAND__.embedded && st.activeView === "calendar" && !st.openThreadId;
     const ctx = calendar ? "settings" : st.openThreadId ? "thread" : "list";
     const fromKeys: Item[] = (calendar ? [] : keyEngine
       .activeFor(ctx)
@@ -148,9 +148,9 @@ export function Palette(): React.ReactElement {
       },
     ];
     const whisk: Item[] = [
-      { id: "whisk:filters", title: "Filters — tell Whisk what to find and what to do", hint: "Whisk", run: () => st.setFilters(true) },
-      { id: "whisk:newlens", title: "New view — describe what belongs in it", hint: "Whisk", run: () => { if (!isInboxList(st.activeView)) st.setView("inbox"); st.setLensPanel("new"); } },
-      { id: "whisk:tunelens", title: "Tune this list — its description and how much it shows", hint: "Whisk", run: () => { if (!isInboxList(st.activeView)) st.setView("inbox"); st.setLensPanel("tune"); } },
+      { id: "whisk:filters", title: "Filters — tell " + __BRAND__.name + " what to find and what to do", hint: __BRAND__.name, run: () => st.setFilters(true) },
+      { id: "whisk:newlens", title: "New view — describe what belongs in it", hint: __BRAND__.name, run: () => { if (!isInboxList(st.activeView)) st.setView("inbox"); st.setLensPanel("new"); } },
+      { id: "whisk:tunelens", title: "Tune this list — its description and how much it shows", hint: __BRAND__.name, run: () => { if (!isInboxList(st.activeView)) st.setView("inbox"); st.setLensPanel("tune"); } },
       ...inboxLenses(st).map((l) => ({ id: `lens:${l.id}`, title: `Go to ${l.name}`, hint: "i", run: () => st.setView(lensView(l.id)) })),
       { id: "whisk:other", title: "Go to Other — the rest of the inbox", hint: "i", run: () => st.setView("other") },
       ...(Object.values(st.clusters).some((c) => !c.deleted)
@@ -160,11 +160,11 @@ export function Palette(): React.ReactElement {
         : []),
       ...(Object.values(st.accounts).filter((a) => inScope({ account_id: a._id }, st.accountScope)).some((a) => a.clustering) || (st.clientState.prefs?.clustering as { enabled?: boolean } | undefined)?.enabled === false
         ? []
-        : [{ id: "whisk:regroup", title: "Regroup topics — rediscover from scratch, keep what you named and placed", hint: "Whisk", run: () => { for (const a of Object.values(st.accounts)) if (inScope({ account_id: a._id }, st.accountScope)) st.regroupClusters({ fresh: true, account_id: a._id }); st.setInboxGrouped(true); st.setView("inbox"); } }]),
+        : [{ id: "whisk:regroup", title: "Regroup topics — rediscover from scratch, keep what you named and placed", hint: __BRAND__.name, run: () => { for (const a of Object.values(st.accounts)) if (inScope({ account_id: a._id }, st.accountScope)) st.regroupClusters({ fresh: true, account_id: a._id }); st.setInboxGrouped(true); st.setView("inbox"); } }]),
       {
         id: "whisk:memories",
-        title: "Memories — what Whisk knows about you",
-        hint: "Whisk",
+        title: "Memories — what " + __BRAND__.name + " knows about you",
+        hint: __BRAND__.name,
         run: () => st.setMemories(true),
       },
     ];
@@ -184,12 +184,17 @@ export function Palette(): React.ReactElement {
         keys: "mod+,",
         run: () => st.setSettings(true),
       },
-      {
-        id: "session:signout",
-        title: "Sign out on this device",
-        hint: "Account",
-        run: () => void signOut(),
-      },
+      // Union Mail: a member signs out of Union, not of Mail inside it.
+      ...(__BRAND__.embedded
+        ? []
+        : [
+            {
+              id: "session:signout",
+              title: "Sign out on this device",
+              hint: "Account",
+              run: () => void signOut(),
+            },
+          ]),
     ];
     const calendarItems: Item[] = calendar ? [
       { id: "calendar:new", title: "New calendar event", keys: "n", run: () => calendarCommand("new") },

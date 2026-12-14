@@ -1,4 +1,5 @@
 import type { Account } from "../store/types";
+import { productName } from "../env";
 
 // One reading of an account's sync state for every surface that shows it
 // (web settings, mobile settings, the rail). The raw sync_error is a Gmail
@@ -43,7 +44,7 @@ export function accountHealth(a: Account, now = Date.now()): AccountHealth {
       return {
         kind: "reconnect",
         label: "Needs reconnect",
-        detail: "Google revoked Whisk's access. Reconnect to resume syncing.",
+        detail: `Google revoked ${productName()}'s access. Reconnect to resume syncing.`,
       };
     }
     return {

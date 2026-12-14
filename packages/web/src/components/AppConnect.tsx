@@ -88,9 +88,7 @@ export function AppConnect({
             <h1 className="welcome-title">Can't connect</h1>
             <div className="welcome-error">{phase.message}</div>
             <div className="welcome-actions">
-              <button className="welcome-secondary" onClick={dismiss}>
-                Back to Whisk
-              </button>
+              <button className="welcome-secondary" onClick={dismiss}>{"Back to " + __BRAND__.name}</button>
             </div>
           </>
         ) : (
@@ -116,8 +114,7 @@ export function AppConnect({
               </>
             ) : (
               <p className="welcome-tag">
-                {phase.app.blurb} Whisk is where your mail lives, so sign in with the Google
-                account whose mail and calendar {phase.app.name} should work with.
+                {phase.app.blurb}{" " + __BRAND__.name + " is where your mail lives, so sign in with the Google account whose mail and calendar "}{phase.app.name} should work with.
               </p>
             )}
             <div className="welcome-actions">
@@ -145,7 +142,7 @@ export function AppConnect({
             </div>
             <div className="welcome-note">
               {signedIn
-                ? `${phase.app.name} never sees your Google password or keys; it asks Whisk. Turn it off any time in Whisk's Settings, under Connected apps.`
+                ? `${phase.app.name} never sees your Google password or keys; it asks ` + __BRAND__.name + `. Turn it off any time in ` + __BRAND__.name + `'s Settings, under Connected apps.`
                 : `Next you see exactly what ${phase.app.name} may do, before you allow it. It never sees your Google password or keys.`}
             </div>
           </>

@@ -207,7 +207,11 @@ export function EventComposer({
       >
         <header className="calendar-dialog-head">
           <span className="calendar-dialog-source">
-            {event ? "Edit event" : "New event"}
+            {event?.recurring_event_id
+              ? "Edit this occurrence"
+              : event
+                ? "Edit event"
+                : "New event"}
           </span>
           <button
             type="button"

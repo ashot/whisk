@@ -1,0 +1,9 @@
+// Union Mail: the Union build of this app (bun run build:union -> dist-union),
+// served by the union-mail Worker under /mail-app/, the same path unionhq.com
+// proxies to it. ../../deploy.sh union-web stages dist-union into
+// .union-site/mail-app/ with the _headers below and deploys this config.
+{
+  "name": "union-mail",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./.union-site", "not_found_handling": "none" }
+}

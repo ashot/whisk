@@ -567,11 +567,15 @@ const disconnectAccount: SideEffect = async (ctx, { account, accounts }) => {
     if (credentials) {
       // Revoking the refresh token kills the whole grant at Google. The job
       // carries the token still sealed (scheduled arguments are stored) and
-      // opens it itself; the key, not the deleted row, is all it needs.
-      await ctx.scheduler.runAfter(0, internal.gmail.oauth.revokeToken, {
-        accountId: account._id,
-        sealed: credentials.refresh_token,
-      });
+      // opens it itself; the key, not the deleted row, is all it needs. A
+      // brokered account holds none: the grant is the broker's (Union's
+      // sign-in), and revoking it would sign the member out there too.
+      if (credentials.refresh_token && !account.broker) {
+        await ctx.scheduler.runAfter(0, internal.gmail.oauth.revokeToken, {
+          accountId: account._id,
+          sealed: credentials.refresh_token,
+        });
+      }
       await ctx.db.delete(credentials._id);
     }
   }

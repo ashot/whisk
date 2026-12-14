@@ -57,6 +57,12 @@ export type ConnectedApp = {
   /** Env var with extra comma separated return URLs for this deployment
    *  (a staging or local codecast), so dev hosts never ship in code. */
   returnUrlsEnv: string;
+  /** Env var with the base URL of the app's server that takes new-mail
+   *  events (appEvents.ts), signed with the app secret. Unset on a
+   *  deployment, or absent here, means the app gets no events. */
+  eventsUrlEnv?: string;
+  /** The path under that base the events are posted to. */
+  eventsPath?: string;
 };
 
 const ALL_SCOPES = Object.keys(APP_SCOPES) as AppScope[];
@@ -70,6 +76,8 @@ const APPS: Record<string, ConnectedApp> = {
     returnUrls: ["https://codecast.sh/connect/whisk"],
     secretEnv: "WHISK_APP_SECRET_CODECAST",
     returnUrlsEnv: "WHISK_APP_RETURN_URLS_CODECAST",
+    eventsUrlEnv: "CODECAST_EVENTS_URL",
+    eventsPath: "/whisk/events",
   },
 };
 
@@ -78,6 +86,16 @@ const APPS: Record<string, ConnectedApp> = {
 export function connectedApp(id: string | undefined | null): ConnectedApp | null {
   if (!id || !Object.prototype.hasOwnProperty.call(APPS, id)) return null;
   return APPS[id];
+}
+
+/** Where this app takes events on this deployment, with the secret that
+ *  signs them, or null when it takes none: no events URL in the registry or
+ *  the env, or no secret to sign with. */
+export function appEventsTarget(app: ConnectedApp): { url: string; secret: string } | null {
+  const base = app.eventsUrlEnv ? process.env[app.eventsUrlEnv]?.trim() : undefined;
+  const secret = process.env[app.secretEnv];
+  if (!base || !secret || !app.eventsPath) return null;
+  return { url: `${base.replace(/\/+$/, "")}${app.eventsPath}`, secret };
 }
 
 /** The scopes a stored app row still holds: its grant, narrowed to what the

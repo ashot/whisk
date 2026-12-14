@@ -13,8 +13,11 @@ export function writable(calendar: Doc<"calendars">) {
   return !calendar.deleted && ["owner", "writer"].includes(calendar.access_role);
 }
 
+// An occurrence of a repeating event (recurring_event_id set) is its own row
+// with its own Google id, and patching or deleting that id changes only that
+// occurrence. The series master (recurring) is never synced as a row.
 export function canEdit(event: Doc<"events">, calendar: Doc<"calendars">) {
-  return writable(calendar) && !event.recurring_event_id && !event.recurring &&
+  return writable(calendar) && !event.recurring &&
     (event.organizer?.self === true || event.organizer?.email === calendar.google_id);
 }
 
@@ -113,7 +116,7 @@ async function target(ctx: Ctx, account: Doc<"accounts">, args: any) {
 
 export async function updateEvent(ctx: Ctx, { account }: { account: Doc<"accounts"> }, args: any) {
   const { calendar, event } = await target(ctx, account, args);
-  if (!canEdit(event, calendar)) throw new Error("Only the organizer can edit a non-recurring event in a writable calendar");
+  if (!canEdit(event, calendar)) throw new Error("Only the organizer can edit an event in a writable calendar");
   if (event.deleted) throw new Error("Event was deleted");
   const patch = args.patch ?? args;
   const fields = ["summary", "description", "location", "start", "end", "all_day", "attendees"] as const;
@@ -132,7 +135,7 @@ export async function updateEvent(ctx: Ctx, { account }: { account: Doc<"account
 
 export async function deleteEvent(ctx: Ctx, { account }: { account: Doc<"accounts"> }, args: any) {
   const { calendar, event } = await target(ctx, account, args);
-  if (!canEdit(event, calendar)) throw new Error("Only the organizer can delete a non-recurring event in a writable calendar");
+  if (!canEdit(event, calendar)) throw new Error("Only the organizer can delete an event in a writable calendar");
   if (event.deleted) return { deleted: true };
   await ctx.db.patch(event._id, { deleted: true });
   await queue(ctx, account, event, { op: "delete", google_id: event.google_id });

@@ -34,6 +34,7 @@ import { hasEnabledFilters } from "../filters";
 import { schedulePrivacyCheck } from "../privacy";
 import { heuristicCategory } from "../lib/categorize";
 import { isOwnAddress } from "@mail/shared/src/lib/sendAs";
+import { enqueueMailEvents, type NewMessage } from "../appEvents";
 
 // Gmail is the system of record. Backfill establishes a projection and a
 // history cursor; incremental replays history onto it. Both run as actions and
@@ -445,6 +446,7 @@ export const applySyncedMessages = internalMutation({
     const now = Date.now();
     const threadSubjects = new Map<string, { date: number; subject: string }>();
     const newInbound = new Set<string>();
+    const arrived: Array<NewMessage & { date: number }> = [];
     const owner = await ctx.db.get(accountId);
 
     for (const parsed of messages as ParsedMessage[]) {
@@ -504,6 +506,12 @@ export const applySyncedMessages = internalMutation({
       }
 
       if (!(owner && isOwnAddress(owner, parsed.from.email)) && parsed.label_ids.includes("INBOX") && !parsed.label_ids.includes("SPAM") && !parsed.label_ids.includes("TRASH")) newInbound.add(parsed.thread_gmail_id);
+      // Incoming mail seen for the first time, for the apps that take events
+      // (appEvents.ts): someone else's message, not spam or trash. Gmail
+      // filters that skip the inbox still count: the mail arrived.
+      if (!(owner && isOwnAddress(owner, parsed.from.email)) && !parsed.label_ids.includes("SPAM") && !parsed.label_ids.includes("TRASH")) {
+        arrived.push({ gmail_id: parsed.gmail_id, thread_gmail_id: parsed.thread_gmail_id, date: parsed.date });
+      }
       await ctx.db.insert("messages", {
         account_id: accountId,
         ...fields,
@@ -614,6 +622,12 @@ export const applySyncedMessages = internalMutation({
       if (fresh.length > 0) {
         await ctx.scheduler.runAfter(0, internal.push.notifyNewMail, { accountId, threadGmailIds: fresh, since: now });
       }
+    }
+    // Connected apps hear of fresh incoming mail the same way (a backfill or
+    // an old message surfacing again is not news), once per message.
+    if (arrived.length > 0 && account?.history_id && account.sync_status !== "backfilling") {
+      const fresh = arrived.filter((m) => m.date > now - FRESH_MS).map(({ gmail_id, thread_gmail_id }) => ({ gmail_id, thread_gmail_id }));
+      await enqueueMailEvents(ctx, account, fresh);
     }
     // The same first sight of a thread feeds the person's filters (judged
     // now, in one batch) and the topic clusters (debounced, so a backfill

@@ -29,7 +29,7 @@ export function setTheme(next: Theme): void {
   // the page colour.
   document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--m-bg").trim());
   try {
-    localStorage.setItem("mail:theme", next);
+    localStorage.setItem(__BRAND__.storage.theme, next);
   } catch {}
   mailStore.getState().setClientPref("theme", next);
 }

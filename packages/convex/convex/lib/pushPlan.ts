@@ -43,6 +43,7 @@ export type PlanInput = {
   prefs: NotificationPrefs;
   me?: Sender;
   clusters?: NotifyContext["clusters"];
+  importantCutoff?: number;
   /** The person's wall clock, for quiet hours. */
   now: Date;
   /** The model's summary per thread gmail id, for the push body. */
@@ -90,6 +91,7 @@ export function newMailPushes(input: PlanInput): PushMessage[] {
         me: input.me,
         now: input.now,
         clusters: input.clusters,
+        importantCutoff: input.importantCutoff,
         assumeNew: true,
       }).notify,
   );

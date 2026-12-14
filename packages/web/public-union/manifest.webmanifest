@@ -1,0 +1,14 @@
+{
+  "name": "Union Mail",
+  "short_name": "Union Mail",
+  "description": "Your Gmail inside Union.",
+  "start_url": "/app/mail",
+  "scope": "/mail-app/",
+  "display": "browser",
+  "background_color": "#f6f3ec",
+  "theme_color": "#f6f3ec",
+  "icons": [
+    { "src": "/mail-app/icons/icon-256.png", "sizes": "256x256", "type": "image/png" },
+    { "src": "/mail-app/icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

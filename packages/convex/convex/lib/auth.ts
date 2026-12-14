@@ -53,6 +53,22 @@ export async function hashToken(token: string): Promise<string> {
     .join("");
 }
 
+/**
+ * Whether a presented server secret equals the configured one, in constant
+ * time: both are hashed first so the comparison runs over equal lengths, and
+ * it never exits early, so its time says nothing about how much matched. A
+ * secret that is not configured matches nothing. @platform/crypto's
+ * timingSafeEqual is the shared home for this once it is in a platform commit
+ * that Whisk's deploy builds against.
+ */
+export async function secretMatches(expected: string | undefined, presented: string): Promise<boolean> {
+  if (!expected || !presented) return false;
+  const [a, b] = await Promise.all([hashToken(expected), hashToken(presented)]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return a.length === b.length && diff === 0;
+}
+
 /** What a login row may carry besides its owner: a terminal's name, or a
  *  connected app and its scopes (connect.ts). */
 export type LoginFields = Pick<Doc<"auth_sessions">, "device_name" | "app_id" | "scopes" | "hides_private">;

@@ -12,6 +12,8 @@ export type Account = {
   name?: string;
   picture?: string;
   provider: "gmail" | "demo";
+  /** The product holding this mailbox's Google grant, when not Whisk. */
+  broker?: "union";
   sync_status: "idle" | "backfilling" | "syncing" | "error";
   sync_error?: string;
   /** The verified addresses Gmail lets this mailbox send as. */

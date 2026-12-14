@@ -362,6 +362,13 @@
   font-size: 11px;
   color: var(--m-ink-muted);
 }
+.calendar-day-heading > small {
+  margin-top: 10px;
+  color: var(--m-ink-faint);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .calendar-day.is-weekend .calendar-day-heading > span {
   color: var(--m-ink-faint);
 }
@@ -378,7 +385,7 @@
 .calendar-day-body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 .calendar-event {
@@ -406,7 +413,10 @@
   gap: 0;
   flex: 1;
   min-width: 0;
-  padding: 9px 14px 9px 15px;
+  /* Rows grow with length, gently, so a long block reads longer than a
+     quick call without the list turning into a full time grid. */
+  min-height: calc(56px + clamp(0px, (var(--minutes, 0) - 30) * 0.2px, 56px));
+  padding: 10px 14px 10px 16px;
   border-radius: 6px;
 }
 .calendar-event-time {
@@ -460,10 +470,6 @@
   border-color: transparent;
   background: var(--m-ok);
   color: var(--m-bg);
-}
-.calendar-tag.is-conflict {
-  border-color: color-mix(in srgb, var(--m-danger) 40%, transparent);
-  color: var(--m-danger);
 }
 .calendar-tag.is-response {
   border-color: color-mix(in srgb, var(--calendar-color) 55%, transparent);
@@ -559,20 +565,33 @@
 }
 .calendar-gap {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  position: relative;
   width: 100%;
-  min-height: 30px;
-  padding: 4px 14px 4px 15px;
+  /* Open time takes room in proportion to its length: 15 minutes is a
+     sliver, a free afternoon is a visible stretch. */
+  min-height: clamp(28px, var(--minutes, 0) * 0.26px, 104px);
+  padding: 7px 14px 7px 16px;
   color: var(--m-ink-faint);
   border-radius: 6px;
   font-size: 12px;
   text-align: left;
+}
+.calendar-gap::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 4px;
+  bottom: 4px;
+  border-left: 1.5px dashed var(--m-rule-strong);
 }
 .calendar-gap .calendar-event-time {
   color: var(--m-ink-faint);
 }
 .calendar-gap-free {
   flex: 1;
+  color: var(--m-ink-muted);
+  letter-spacing: 0.005em;
 }
 .calendar-gap-add {
   color: var(--m-accent);
@@ -1275,4 +1294,16 @@
     transition: none !important;
     animation: none !important;
   }
+}
+.calendar-notes.is-html {
+  white-space: normal;
+}
+.calendar-notes.is-html ul,
+.calendar-notes.is-html ol {
+  padding-left: 1.4em;
+}
+.calendar-notes a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }

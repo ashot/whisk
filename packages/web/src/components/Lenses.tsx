@@ -235,7 +235,7 @@ function LensEditor({ lens }: { lens?: Lens }): React.ReactElement {
     }
     const isDefault = lens!.id === IMPORTANT && policy.trim() === DEFAULT_IMPORTANCE_POLICY;
     st().saveLens({ id: lens!.id, name: lens!.id === IMPORTANT ? lens!.name : name, policy: isDefault ? undefined : policy });
-    st().pushToast(policy.trim() !== savedPolicy.trim() ? `Saved. Whisk is re-sorting ${lens!.name}.` : "Saved");
+    st().pushToast(policy.trim() !== savedPolicy.trim() ? `Saved. ` + __BRAND__.name + ` is re-sorting ${lens!.name}.` : "Saved");
     setPreview(undefined);
   };
 

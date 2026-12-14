@@ -69,9 +69,14 @@ export default defineSchema({
     primary_email: v.optional(v.string()),
     created_at: v.optional(v.number()),
     updated_at: v.optional(v.number()),
+    // The Union member this user stands for, on a Union Mail deployment
+    // (union.ts). Union's id, never an email: the member's Google address
+    // can change and still be the same person.
+    union_user_id: v.optional(v.string()),
   })
     .index("email", ["email"])
-    .index("phone", ["phone"]),
+    .index("phone", ["phone"])
+    .index("by_union_user_id", ["union_user_id"]),
 
   accounts: defineTable({
     email: v.string(),
@@ -106,6 +111,10 @@ export default defineSchema({
     // Owner. Optional only for rows that predate the users table; the
     // backfill migration stamps every row.
     user_id: v.optional(v.id("users")),
+    // Who holds the Google grant when it is not Whisk. "union": Union's own
+    // sign-in client holds it and hands out access tokens on request
+    // (lib/union.ts); Whisk keeps no refresh token and never revokes.
+    broker: v.optional(v.literal("union")),
     // The pending clustering pass, if one is scheduled: every sync that lands
     // new inbox mail replaces it, so a burst of syncs costs one model call.
     cluster_job: v.optional(v.id("_scheduled_functions")),
@@ -188,13 +197,37 @@ export default defineSchema({
     .index("by_code_hash", ["code_hash"])
     .index("by_expires", ["expires_at"]),
 
+  // New-mail events owed to a connected app's server (appEvents.ts): one row
+  // per app login and message, so a Gmail history replay or a second sync of
+  // the same message never sends it twice. A row is pending until the app
+  // answers 2xx (delivered), refuses for good, or the attempts run out
+  // (failed), or the event should not go at all (dropped: the thread is
+  // private, the app was disconnected). Settled rows are pruned after a week.
+  app_event_deliveries: defineTable({
+    app_id: v.string(),
+    connection_id: v.id("auth_sessions"),
+    user_id: v.id("users"),
+    account_id: v.id("accounts"),
+    message_gmail_id: v.string(),
+    thread_gmail_id: v.string(),
+    status: v.union(v.literal("pending"), v.literal("delivered"), v.literal("failed"), v.literal("dropped")),
+    attempts: v.number(),
+    created_at: v.number(),
+    settled_at: v.optional(v.number()),
+    last_error: v.optional(v.string()),
+  })
+    .index("by_connection_message", ["connection_id", "account_id", "message_gmail_id"])
+    .index("by_settled", ["settled_at"]),
+
   // OAuth material. No query ever returns a row from this table. Both tokens
   // are sealed with AES-GCM under WHISK_CREDENTIALS_KEY (lib/credentials.ts);
   // a value without the seal prefix is a row the migration has not reached.
   credentials: defineTable({
     account_id: v.id("accounts"),
     access_token: v.string(),
-    refresh_token: v.string(),
+    // Absent on a brokered account (accounts.broker): the row then only
+    // caches the access token the broker last handed out.
+    refresh_token: v.optional(v.string()),
     // Epoch millis at which access_token stops working.
     expiry: v.number(),
   }).index("by_account", ["account_id"]),
@@ -609,6 +642,10 @@ export default defineSchema({
     ),
     recurring_event_id: v.optional(v.string()),
     recurring: v.optional(v.boolean()),
+    // Google id of the calendar this event is a copy of, when a calendar
+    // linking tool (Notion Calendar) wrote it. Clients hide the copy when the
+    // original's calendar is connected too (shared lib/calendar withoutCopies).
+    source_calendar: v.optional(v.string()),
     sync_generation: v.optional(v.string()),
     local_written_at: v.optional(v.number()),
     pending_outbound: v.optional(v.id("outbound")),

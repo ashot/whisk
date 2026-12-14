@@ -10,4 +10,4 @@ export * from "./store/registry";
 export * from "./store/mailStore";
 export * from "./store/deltaPages";
 export * from "./lib/format";
-export { setPlatformEnv, platformEnv, type PlatformEnv } from "./env";
+export { setPlatformEnv, platformEnv, productName, type PlatformEnv } from "./env";

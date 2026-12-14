@@ -42,6 +42,9 @@ export function publicAccount(row: Doc<"accounts">) {
     name: row.name,
     picture: row.picture,
     provider: row.provider,
+    // Set when another product holds the Google grant (Union Mail): the
+    // client sends reconnects there instead of to Whisk's own sign-in.
+    broker: row.broker,
     send_as: row.send_as,
     sync_status: row.sync_status,
     sync_error: row.sync_error,

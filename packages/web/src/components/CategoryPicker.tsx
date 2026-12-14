@@ -92,9 +92,7 @@ export function CategoryPicker(): React.ReactElement {
             </button>
           ))}
         </div>
-        <div className="picker-foot">
-          Whisk remembers the sender and re-files their other mail.
-        </div>
+        <div className="picker-foot">{__BRAND__.name + " remembers the sender and re-files their other mail."}</div>
       </div>
     </div>
   );

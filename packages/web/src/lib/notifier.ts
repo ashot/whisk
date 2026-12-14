@@ -92,7 +92,7 @@ export async function sendTestNotification(): Promise<{ ok: boolean; state: OsNo
   const body = prefs.preview === "none" ? "New message" : "This is what new mail looks like.";
 
   if (bridge?.testNotification) {
-    const r = await bridge.testNotification({ title: "Whisk", body, silent: !prefs.sound });
+    const r = await bridge.testNotification({ title: __BRAND__.name, body, silent: !prefs.sound });
     const state = (r?.status ?? "unknown") as OsNotifyState;
     return {
       ok: state === "showing",
@@ -109,7 +109,7 @@ export async function sendTestNotification(): Promise<{ ok: boolean; state: OsNo
   if (Notification.permission !== "granted") {
     return { ok: false, state: Notification.permission === "denied" ? "denied" : "prompt", reason: "Your browser has not allowed notifications yet." };
   }
-  new Notification("Whisk", { body, silent: !prefs.sound });
+  new Notification(__BRAND__.name, { body, silent: !prefs.sound });
   return { ok: true, state: "granted" };
 }
 
@@ -200,7 +200,7 @@ async function checkSystemIsShowing(): Promise<void> {
     if (s?.status !== "silenced") return;
     mailStore
       .getState()
-      .pushToast("Your system is not showing Whisk's notifications — open Settings to fix it", "error");
+      .pushToast("Your system is not showing " + __BRAND__.name + "'s notifications — open Settings to fix it", "error");
   } catch {
     // A check that fails is not evidence of anything; stay quiet.
   }

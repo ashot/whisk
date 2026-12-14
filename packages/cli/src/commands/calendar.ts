@@ -10,6 +10,7 @@ import {
   eventOnDay,
   eventTimeLabel,
   localDayKey,
+  withoutCopies,
 } from "@mail/shared/src/lib/calendar";
 import { drainDeltaPages } from "@mail/shared/src/store/deltaPages";
 import { dispatch, scopeAccounts, sendingAccount, session } from "../mail";
@@ -42,7 +43,7 @@ async function timeline(period: string, opts: ReadOptions) {
       .filter((c) => !c.deleted)
       .map((c) => `${c.account_id}:${c.google_id}`),
   );
-  const rows = [...events.values()]
+  const rows = withoutCopies([...events.values()], calendars)
     .filter(
       (e) =>
         ids.has(e.account_id) &&

@@ -80,4 +80,10 @@ crons.interval(
   {},
 );
 
+crons.interval(
+  "prune app event deliveries",
+  { hours: 6 },
+  internal.appEvents.pruneDeliveries,
+);
+
 export default crons;

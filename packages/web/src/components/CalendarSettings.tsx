@@ -65,11 +65,7 @@ export function CalendarSettings(): React.ReactElement {
           ))}
         </select>
       </label>
-      <p className="nt-hint">
-        Keep Whisk open for reminders. System banners follow your notification,
-        quiet-hour, sound and privacy settings above. All-day and declined
-        events stay quiet.
-      </p>
+      <p className="nt-hint">{"Keep " + __BRAND__.name + " open for reminders. System banners follow your notification, quiet-hour, sound and privacy settings above. All-day and declined events stay quiet."}</p>
       {permission === "prompt" && (
         <button
           className="settings-btn"

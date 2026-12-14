@@ -12,11 +12,15 @@ import { registerViews } from "./commands/views";
 import { registerSnippet } from "./commands/snippet";
 import { registerSubscribe } from "./commands/subscribe";
 import { registerPrivacy } from "./commands/privacy";
+import { setPlatformEnv } from "@mail/shared/src/env";
 
 // whisk: the Whisk mailbox from a terminal. One command per gesture the app
 // has, so an agent that can run a shell can do anything its human can do in
 // the inbox. Reads never touch state; writes go through the same dispatch
 // rail as the web app and reach Gmail within seconds.
+
+// Shared copy the cli prints names the product.
+setPlatformEnv({ productName: "Whisk" });
 
 const program = new Command()
   .name("whisk")

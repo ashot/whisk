@@ -50,6 +50,6 @@ export function ClusterPicker(): React.ReactElement {
           {c.active && <span className="picker-current">current</span>}
         </button>)}
     </div>
-    <div className="picker-foot"><span>Your placements, and the topics you put them in, stay put when Whisk regroups.</span><span className="picker-keys"><HintPair spec="arrowdown">choose</HintPair><HintPair spec="enter">move</HintPair><HintPair spec="escape">close</HintPair></span></div>
+    <div className="picker-foot"><span>{"Your placements, and the topics you put them in, stay put when " + __BRAND__.name + " regroups."}</span><span className="picker-keys"><HintPair spec="arrowdown">choose</HintPair><HintPair spec="enter">move</HintPair><HintPair spec="escape">close</HintPair></span></div>
   </div></div>;
 }

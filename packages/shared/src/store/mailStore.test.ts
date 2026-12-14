@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { create } from "mutative";
 import { applyClientPref, mailStore } from "./mailStore";
 import { setRemoteSearch } from "./searchBridge";
-import { inboxLenses, threadDrafts } from "./selectors";
+import { setAiClient, type AiClient } from "./aiBridge";
+import { inboxLenses, threadDrafts, visibleRowIds } from "./selectors";
 import { L, type Draft, type Thread } from "./types";
 
 // Integration: the mail store on the REAL platform engine. No dispatch/outbox
@@ -584,17 +585,17 @@ describe("full search paging", () => {
       expect(s.searchStatus).toBe("idle");
       expect(s.focusedThreadId).toBe(pages[0][0]._id);
 
-      mailStore.getState().loadMoreSearch();
+      mailStore.getState().loadMore();
       await settle();
       expect(calls).toHaveLength(9);
       expect(mailStore.getState().searchHits).toHaveLength(45);
 
-      mailStore.getState().loadMoreSearch();
+      mailStore.getState().loadMore();
       await settle();
       expect(mailStore.getState().searchHits).toHaveLength(50);
       expect(mailStore.getState().searchHasMore).toBe(false);
       // Drained: another ask is a no-op.
-      mailStore.getState().loadMoreSearch();
+      mailStore.getState().loadMore();
       await settle();
       expect(calls).toHaveLength(10);
     } finally {
@@ -627,11 +628,106 @@ describe("full search paging", () => {
   });
 });
 
+describe("All Mail paging", () => {
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  const idle = { searchStatus: "idle" as const, searchCursor: null, searchHasMore: false, searchHits: [] };
+
+  test("shows the cache at once, then asks Gmail for the whole mailbox until a screen is full", async () => {
+    const inbox = serverThread([L.INBOX], { last_at: 900 });
+    const archived = serverThread([], { last_at: 800 });
+    const trashed = serverThread([L.TRASH], { last_at: 700 });
+    mailStore.setState(idle);
+    mailStore.getState().syncTable("threads", [inbox, archived, trashed]);
+    const pages: Thread[][] = Array.from({ length: 12 }, (_, p) =>
+      Array.from({ length: 5 }, (_, i) => serverThread([], { last_at: 500 - p * 10 - i })),
+    );
+    const calls: Array<[string, string | null]> = [];
+    setRemoteSearch(async (q, cursor) => {
+      calls.push([q, cursor]);
+      const i = cursor ? Number(cursor) : 0;
+      return { rows: pages[i], cursor: i + 1 < pages.length ? String(i + 1) : null };
+    });
+    try {
+      mailStore.getState().setView("all");
+      // Synchronous: the cached inbox and archive show before any page lands.
+      expect(visibleRowIds(mailStore.getState())).toEqual([inbox._id, archived._id]);
+      expect(mailStore.getState().focusedThreadId).toBe(inbox._id);
+      await settle();
+      const s = mailStore.getState();
+      expect(calls[0]).toEqual(["-in:trash -in:spam", null]);
+      // Two cached + eight pages of five passes the 40-row screen.
+      expect(calls).toHaveLength(8);
+      expect(visibleRowIds(s)).toHaveLength(42);
+      expect(s.searchHasMore).toBe(true);
+      // Older mail lives in the store now, so the inbox round trip is instant
+      // and All Mail still holds it on the way back.
+      mailStore.getState().setView("inbox");
+      expect(visibleRowIds(mailStore.getState())).toEqual([inbox._id]);
+      mailStore.getState().setView("all");
+      expect(visibleRowIds(mailStore.getState())).toHaveLength(42);
+    } finally {
+      setRemoteSearch(null);
+    }
+  });
+
+  test("offline, All Mail is the cache: no toast, and paging stops", async () => {
+    const archived = serverThread([]);
+    mailStore.setState(idle);
+    mailStore.getState().syncTable("threads", [archived]);
+    setRemoteSearch(async () => {
+      throw new Error("offline");
+    });
+    try {
+      mailStore.getState().setView("all");
+      await settle();
+      const s = mailStore.getState();
+      expect(visibleRowIds(s)).toEqual([archived._id]);
+      expect(s.toasts).toEqual([]);
+      expect(s.searchStatus).toBe("idle");
+      expect(s.searchHasMore).toBe(false);
+    } finally {
+      setRemoteSearch(null);
+    }
+  });
+
+  test("a page for an earlier visit or another account scope is dropped", async () => {
+    mailStore.setState(idle);
+    const releases: Array<() => void> = [];
+    const cursors: Array<string | null> = [];
+    setRemoteSearch(
+      (_q, cursor) =>
+        new Promise((resolve) => {
+          cursors.push(cursor);
+          const n = releases.length;
+          releases.push(() => resolve({ rows: [serverThread([])], cursor: `after-${n}` }));
+        }),
+    );
+    try {
+      mailStore.getState().setView("all");
+      mailStore.getState().setView("inbox");
+      mailStore.getState().setView("all");
+      // The second visit starts from the top, not from the first visit's page.
+      expect(cursors).toEqual([null, null]);
+      releases[0]();
+      await settle();
+      expect(mailStore.getState().searchStatus).toBe("searching");
+      expect(Object.keys(mailStore.getState().threads)).toHaveLength(0);
+      releases[1]();
+      await settle();
+      expect(cursors[2]).toBe("after-1");
+    } finally {
+      setRemoteSearch(null);
+    }
+  });
+});
+
 describe("lenses", () => {
   test("- takes the cursor's thread out of Important and seats the cursor on the next row", () => {
-    const a = serverThread([L.INBOX]);
+    const a = serverThread([L.INBOX], { participants: [{ name: "Grace", email: "grace@example.com" }] });
     const b = serverThread([L.INBOX], { lens_scores: { important: 90 }, lens_why: { important: "Ada asks" } });
-    const c = serverThread([L.INBOX]);
+    const c = serverThread([L.INBOX], { participants: [{ name: "Alan", email: "alan@example.com" }] });
     mailStore.getState().syncTable("threads", [a, b, c]);
     mailStore.getState().focusThread(b._id);
 
@@ -640,6 +736,73 @@ describe("lenses", () => {
     const s = mailStore.getState();
     expect(s.threads[b._id].lens_marks).toEqual({ important: false });
     expect(s.focusedThreadId).toBe(a._id);
+  });
+
+  test("a placement moves the rest of what that sender started, and nothing else", () => {
+    const careA = { name: "Care.com", email: "notify@care.com" };
+    const placed = serverThread([L.INBOX], { participants: [careA], lens_scores: { important: 80 } });
+    const sameSender = serverThread([L.INBOX], { participants: [careA], lens_scores: { important: 70 } });
+    const unscored = serverThread([L.INBOX], { participants: [careA] });
+    // A conversation someone else started that Care.com only joined.
+    const joined = serverThread([L.INBOX], { participants: [{ name: "Ada", email: "ada@example.com" }, careA], lens_scores: { important: 90 } });
+    // Already placed by hand the other way: a hand edit is final.
+    const handPlaced = serverThread([L.INBOX], { participants: [careA], lens_marks: { important: true } });
+    const otherMailbox = serverThread([L.INBOX], { participants: [careA], account_id: "acct2", lens_scores: { important: 90 } });
+    const archived = serverThread([], { participants: [careA], lens_scores: { important: 90 } });
+    const alreadyOther = serverThread([L.INBOX], { participants: [careA], lens_scores: { important: 10 } });
+    mailStore.getState().syncTable("threads", [placed, sameSender, unscored, joined, handPlaced, otherMailbox, archived, alreadyOther]);
+
+    mailStore.getState().markInLens(false, [placed._id], "important");
+
+    const s = mailStore.getState();
+    const marked = Object.values(s.threads).filter((t) => t.lens_marks?.important === false).map((t) => t._id).sort();
+    expect(marked).toEqual([placed._id, sameSender._id, unscored._id].sort());
+    expect(s.threads[handPlaced._id].lens_marks).toEqual({ important: true });
+    expect(s.toasts.at(-1)?.text).toBe("Moved to Other, with 2 more from Care.com");
+  });
+
+  test("a placement teaches the lens description, saved as the person's own edit", async () => {
+    const asked: Parameters<AiClient["learnLens"]>[0][] = [];
+    setAiClient({
+      learnLens: async (input) => {
+        asked.push(input);
+        return { policy: `${input.policy}\n- Care.com applicant notifications`, change: "Care.com applicant alerts are not important" };
+      },
+    } as AiClient);
+    try {
+      const t = serverThread([L.INBOX], { participants: [{ name: "Care.com", email: "notify@care.com" }], subject: "Blanca applied", lens_why: { important: "A caregiver applied" } });
+      mailStore.getState().syncTable("threads", [t]);
+      const before = inboxLenses(mailStore.getState())[0];
+
+      mailStore.getState().markInLens(false, [t._id], "important");
+      await new Promise((r) => setTimeout(r, 10));
+
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toMatchObject({ name: "Important", belongs: false, examples: [{ from: "Care.com <notify@care.com>", subject: "Blanca applied", why: "A caregiver applied" }] });
+      const after = inboxLenses(mailStore.getState())[0];
+      expect(after.policy).toEndWith("- Care.com applicant notifications");
+      expect(after.revision).toBe(before.revision + 1);
+      expect(mailStore.getState().toasts.at(-1)?.text).toBe("Important updated: Care.com applicant alerts are not important");
+    } finally {
+      setAiClient(null);
+    }
+  });
+
+  test("a description the person edits while the model thinks is kept", async () => {
+    let answer: (v: { policy: string; change: string }) => void = () => {};
+    setAiClient({ learnLens: () => new Promise((r) => (answer = r)) } as AiClient);
+    try {
+      const t = serverThread([L.INBOX]);
+      mailStore.getState().syncTable("threads", [t]);
+      mailStore.getState().markInLens(false, [t._id], "important");
+      await new Promise((r) => setTimeout(r, 0));
+      mailStore.getState().saveLens({ id: "important", name: "Important", policy: "Only my family" });
+      answer({ policy: "Model's version", change: "x" });
+      await new Promise((r) => setTimeout(r, 10));
+      expect(inboxLenses(mailStore.getState())[0].policy).toBe("Only my family");
+    } finally {
+      setAiClient(null);
+    }
   });
 
   test("a server echo does not undo a hand placement", () => {

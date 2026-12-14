@@ -35,6 +35,7 @@ export const judgeContext = internalQuery({
     const lenses = (await lensSettings(ctx, account)).filter((l) => (!wanted || wanted.has(l.id)) && lensPolicy(l));
     const judged: Array<JudgedLens & { revision: number }> = lenses.map((l) => ({ id: l.id, name: l.name, policy: lensPolicy(l), revision: l.revision }));
     const corrections: LensCorrection[] = [];
+    const seen = new Set<string>();
     for await (const t of ctx.db
       .query("threads")
       .withIndex("by_account_marked", (q) => q.eq("account_id", accountId).gt("marked_at", 0))
@@ -43,7 +44,14 @@ export const judgeContext = internalQuery({
       if (t.deleted || !t.lens_marks) continue;
       const sender = t.participants.find((p) => !account || !isOwnAddress(account, p.email)) ?? t.participants[0];
       const from = sender ? (sender.name ? `${sender.name} <${sender.email}>` : sender.email) : "";
-      for (const [lens, belongs] of Object.entries(t.lens_marks)) corrections.push({ from, subject: t.subject.slice(0, 120), lens, belongs });
+      // One placement of a sender's mail teaches as much as twenty: a sweep
+      // that marks every thread a sender started must not crowd out the rest.
+      for (const [lens, belongs] of Object.entries(t.lens_marks)) {
+        const key = `${sender?.email.toLowerCase() ?? ""}|${lens}|${belongs}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        corrections.push({ from, subject: t.subject.slice(0, 120), lens, belongs });
+      }
     }
     return { owner: account?.email ?? "", lenses: judged, corrections };
   },

@@ -95,7 +95,7 @@ export function Filters(): React.ReactElement {
   const dangerous = (actions: FilterAction[]) => actions.some(a => a.kind === "trash");
   return <div className="overlay" onClick={close}><div className="help filters-panel" role="dialog" aria-modal="true" aria-label="Filters" onClick={e => e.stopPropagation()}>
     <header className="help-head"><h2 className="help-title">Filters</h2><button className="settings-btn" onClick={close}>Close</button></header>
-    <p className="settings-note">Say which mail to find and what to do with it, in a sentence. Whisk reads every new message against your condition and acts only on clear matches.</p>
+    <p className="settings-note">{"Say which mail to find and what to do with it, in a sentence. " + __BRAND__.name + " reads every new message against your condition and acts only on clear matches."}</p>
     {Object.keys(s.accounts).length > 1 && <label className="filter-account">Mailbox<select aria-label="Filter mailbox" disabled={!!busy} value={accountId} onChange={e => { setAccount(e.target.value); cancelEdit(); }}>{Object.values(s.accounts).map(a => <option key={a._id} value={a._id}>{a.email}</option>)}</select></label>}
     <div className="filter-compose">
       <label>{editing ? "Edit the sentence" : "New filter"}
@@ -111,7 +111,7 @@ export function Filters(): React.ReactElement {
       {!text && !editing && <div className="filter-examples" aria-label="Examples">{EXAMPLES.map(ex => <button key={ex} onClick={() => { setText(ex); reset(); textRef.current?.focus(); }}>{ex}</button>)}</div>}
     </div>
     {parsed && <div className="filter-reading">
-      <span className="topic-eyebrow">Whisk’s reading</span>
+      <span className="topic-eyebrow">{__BRAND__.name + "’s reading"}</span>
       <p>{parsed.condition}</p>
       <ActionChips actions={parsed.actions} />
       {matches && <div className="filter-matches">

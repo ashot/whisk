@@ -80,6 +80,7 @@ export const ThreadRow = React.memo(function ThreadRow({
   now,
   t,
   onPress,
+  onLongPress,
   onArchive,
   onTrash,
   onStar,
@@ -90,6 +91,8 @@ export const ThreadRow = React.memo(function ThreadRow({
   now: number;
   t: Theme;
   onPress: () => void;
+  /** A long press: the row's quick menu. */
+  onLongPress?: () => void;
   onArchive: () => void;
   onTrash: () => void;
   onStar: () => void;
@@ -137,6 +140,7 @@ export const ThreadRow = React.memo(function ThreadRow({
     >
       <Pressable
         onPress={onPress}
+        onLongPress={onLongPress}
         style={({ pressed }) => [
           styles.row,
           { backgroundColor: pressed ? t.bgHover : t.bg, borderBottomColor: t.rule },

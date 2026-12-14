@@ -60,11 +60,28 @@ test("wallClock answers in the phone's zone", () => {
 });
 
 test("a push goes out once the model has placed every thread and every enabled filter has checked since the sync; with no model it never waits", () => {
-  const placed = { category_source: "heuristic" };
+  const placed = { category_source: "heuristic", lens_scores: { important: 80 } };
   const unplaced = {};
   expect(modelWorkSettled({ threads: [unplaced], filters: [], since: 100, modelOn: false })).toBe(true);
   expect(modelWorkSettled({ threads: [placed], filters: [], since: 100, modelOn: true })).toBe(true);
   expect(modelWorkSettled({ threads: [placed, unplaced], filters: [], since: 100, modelOn: true })).toBe(false);
+  // Laned but not yet judged for Important: still waiting.
+  expect(modelWorkSettled({ threads: [{ category_source: "heuristic" }], filters: [], since: 100, modelOn: true })).toBe(false);
   expect(modelWorkSettled({ threads: [placed], filters: [{ enabled: true, last_checked_at: 99 }], since: 100, modelOn: true })).toBe(false);
   expect(modelWorkSettled({ threads: [placed], filters: [{ enabled: true, last_checked_at: 100 }, { enabled: false }], since: 100, modelOn: true })).toBe(true);
+});
+
+test("at the primary level only Important mail pushes; mail the model has not judged falls back to Gmail's tabs", () => {
+  const promo = mk("promo", { participants: [{ name: "reMarkable", email: "team@email.remarkable.com" }], label_ids: ["CATEGORY_UPDATES", "INBOX", "UNREAD"] });
+  const person = mk("person");
+  const judgedOut = mk("out", { lens_scores: { important: 2 } });
+  const judgedIn = mk("in", { lens_scores: { important: 90 }, label_ids: ["CATEGORY_UPDATES", "INBOX", "UNREAD"] });
+  const markedIn = mk("marked", { lens_scores: { important: 2 }, lens_marks: { important: true } });
+  const pushed = (threads: Thread[], cutoff?: number) =>
+    newMailPushes({ threads, prefs, me: { email: me }, now, importantCutoff: cutoff }).map((p) => (p.data as { thread_gmail_id: string }).thread_gmail_id);
+  // The reMarkable promo arrived with no lane and no score (the model was down).
+  expect(pushed([promo, person, judgedOut, judgedIn, markedIn])).toEqual(["person", "in", "marked"]);
+  expect(pushed([mk("mid", { lens_scores: { important: 60 } })], 70)).toEqual([]);
+  // "Everything" still means everything.
+  expect(newMailPushes({ threads: [promo, judgedOut], prefs: { ...prefs, level: "all" }, me: { email: me }, now })).toHaveLength(2);
 });

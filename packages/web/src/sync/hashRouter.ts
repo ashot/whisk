@@ -27,7 +27,7 @@ const APP_TITLE = document.title;
 function stateToTitle(): string {
   const s = mailStore.getState();
   const t = s.openThreadId && s.openThreadId === s.soloThreadId ? s.threads[s.openThreadId] : null;
-  return t ? `${t.subject || "(no subject)"} · Whisk` : APP_TITLE;
+  return t ? `${t.subject || "(no subject)"} · ` + __BRAND__.name : APP_TITLE;
 }
 
 function stateToHash(): string {
@@ -93,6 +93,12 @@ function tryInitialLink(): void {
   applyHash();
 }
 
+/** Union Mail has no Calendar view (no calendar access yet): a link or a
+ *  gesture that names it lands in the inbox instead. */
+export function viewAllowed(view: ViewId, embedded = __BRAND__.embedded): boolean {
+  return !(embedded && view === "calendar");
+}
+
 function applyHash(): void {
   const raw = decodeURIComponent(location.hash.slice(1));
   if (!raw) return;
@@ -106,6 +112,10 @@ function applyHash(): void {
     return;
   }
   const view = raw as ViewId;
+  if (!viewAllowed(view)) {
+    history.replaceState(null, "", stateToHash());
+    return;
+  }
   if (view !== s.activeView) s.setView(view);
   if (s.openThreadId) s.closeThread();
 }
@@ -135,7 +145,11 @@ export function useHashRouter(): void {
     // before applyHash ever gets to open it. A remote lookup keeps the link
     // in place the same way: the hash only follows the store once a thread
     // is open or the person navigates.
-    const unsub = mailStore.subscribe(() => {
+    const unsub = mailStore.subscribe((st) => {
+      if (!viewAllowed(st.activeView)) {
+        st.setView("inbox");
+        return;
+      }
       tryInitialLink();
       if (!appliedInitial || lookupInFlight) return;
       const target = stateToHash();

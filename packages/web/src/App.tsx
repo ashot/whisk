@@ -21,6 +21,7 @@ import { Filters } from "./components/Filters";
 import { ClusterPicker } from "./components/ClusterPicker";
 import { Toasts } from "./components/Toasts";
 import { Welcome } from "./components/Welcome";
+import { UnionWaiting } from "./union/UnionWaiting";
 import { CliConnect, useCliConnect } from "./components/CliConnect";
 import { AppConnect, useAppConnect } from "./components/AppConnect";
 import { PendingKeys } from "./components/PendingKeys";
@@ -73,14 +74,16 @@ export function App(): React.ReactElement {
   return (
     <>
       <ConvexSync />
-      <CalendarSync />
+      {/* Union Mail asks Google for no calendar access yet. */}
+      {!__BRAND__.embedded && <CalendarSync />}
       {/* A token with an empty roster is a cold cache, not a signed-out user —
           keep painting quiet until the session envelope lands. */}
       {Object.keys(s.accounts).length === 0 && (!s.hydrated || s.authToken) ? null : appRequest ? (
         // Signed out too: the connect card carries the sign-in itself.
         <AppConnect request={appRequest} onDone={appDone} />
       ) : Object.keys(s.accounts).length === 0 ? (
-        <Welcome />
+        // Union Mail has no sign-in of its own: it waits for Union's session.
+        __BRAND__.embedded ? <UnionWaiting /> : <Welcome />
       ) : cliRequest ? (
         <CliConnect request={cliRequest} onDone={cliDone} />
       ) : (
@@ -95,7 +98,7 @@ export function App(): React.ReactElement {
               {s.searchOpen && <SearchBar />}
               {s.openThreadId && !calendarOnly ? (
                 <ThreadView key={s.openThreadId} />
-              ) : s.activeView === "calendar" || calendarOnly ? (
+              ) : (s.activeView === "calendar" && !__BRAND__.embedded) || calendarOnly ? (
                 <Calendar />
               ) : s.activeView === "sweep" ? (
                 <Sweep />
@@ -105,7 +108,7 @@ export function App(): React.ReactElement {
               {!s.openThreadId && s.activeView !== "calendar" && !calendarOnly && <ComposeFab />}
             </main>
           </div>
-          <MeetingAlerts />
+          {!__BRAND__.embedded && <MeetingAlerts />}
           <ComposeDrop />
           <Compose />
           <AttachmentViewer />

@@ -45,6 +45,20 @@ network, do the action, reload, confirm the change is still there, restore
 the network, confirm it reached the server. Treat a regression here as a
 blocking bug.
 
+## Shipping
+
+Finished work ships all the way, without asking. Commit everything
+uncommitted in the checkout with /commit, including other sessions' work as
+it stands, in topical commits. Production runs whatever was last deployed
+from this folder, so leaving live work uncommitted means the next deploy from
+main rolls it back. Then deploy every target and confirm each one is live:
+`./deploy.sh` from the repo root deploys every target whose inputs changed,
+which is Convex, whisk.email (which the desktop app loads), the desktop
+shell, and an over-the-air update of the mobile app on the production
+channel. A change to anything the phone runs is not done until its OTA
+update is published. If a target fails, fix it and run the script again
+rather than leaving production behind the tree.
+
 ## Where things live
 
 - `packages/platform` is the generic engine ported from codecast. Keep the

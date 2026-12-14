@@ -3,7 +3,7 @@ import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { lensInput, parseLensVerdict } from "./ai/lenses";
+import { lensInput, parseLearnReply, parseLensVerdict } from "./ai/lenses";
 import { DEFAULT_IMPORTANCE_POLICY, IMPORTANT } from "@mail/shared/src/lib/lenses";
 
 const modules = {
@@ -143,5 +143,35 @@ describe("the lens judge's input and verdict", () => {
     expect(parseLensVerdict({ t0: { l0: [85, "Ada asks"], l1: [140, "x"] } }, 1, [IMPORTANT, "kids"])).toEqual([{ [IMPORTANT]: { score: 85, why: "Ada asks" }, kids: { score: 100, why: "x" } }]);
     expect(() => parseLensVerdict({ t0: { l0: [85, "x"] } }, 1, [IMPORTANT, "kids"])).toThrow(/Incomplete/);
     expect(() => parseLensVerdict(null, 1, [IMPORTANT])).toThrow(/Invalid/);
+  });
+});
+
+describe("learning from a placement", () => {
+  const policy = "Important to me:\n- A real person writing to me\n- Anything that needs my reply\n\nNot important:\n- Automated mail\n- Newsletters";
+
+  test("a one-line addition is taken", () => {
+    const next = policy.replace("- Newsletters", "- Newsletters\n- Care.com applicant notifications");
+    expect(parseLearnReply({ description: next, change: "Care.com applicants are not important" }, policy, 4000)).toEqual({ policy: next, change: "Care.com applicants are not important" });
+  });
+
+  test("no change, a rewrite that drops the person's lines, or an overlong one is refused", () => {
+    expect(parseLearnReply({ description: policy, change: "" }, policy, 4000)).toBeNull();
+    expect(parseLearnReply({ description: "Important to me:\n- Care.com", change: "x" }, policy, 4000)).toBeNull();
+    expect(parseLearnReply({ description: `${policy}\n- more`, change: "x" }, policy, policy.length)).toBeNull();
+    expect(parseLearnReply("not json", policy, 4000)).toBeNull();
+  });
+
+  test("the judge's examples hold one placement per sender, however many threads it marked", async () => {
+    const { t, token, accountId } = await seeded();
+    const rows = await t.run(async (ctx) => (await ctx.db.query("threads").collect()).filter((r) => r.account_id === accountId && !r.deleted));
+    const sender = rows[0].participants[0];
+    // Every thread re-labelled as started by one sender, then all marked.
+    await t.run(async (ctx) => {
+      for (const r of rows) await ctx.db.patch(r._id, { participants: [sender, ...r.participants.slice(1)] });
+    });
+    await dispatch(t, token, "setLensMark", [{ thread_gmail_ids: rows.map((r) => r.gmail_id), lens_id: IMPORTANT, belongs: false, account_id: accountId }]);
+    const context = await t.query(internal.lenses.judgeContext, { accountId });
+    expect(rows.length).toBeGreaterThan(1);
+    expect(context.corrections).toHaveLength(1);
   });
 });

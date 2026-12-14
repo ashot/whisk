@@ -23,7 +23,7 @@ export function TopicHead({ clusterId, threads }: { clusterId: string; threads: 
   if (clusterId === LOOSE_SECTION) {
     return <div className="topic-head"><div className="topic-head-row">
       {back}
-      <span className="topic-head-desc">Inbox conversations no topic claimed. Select some and press <KeyCap spec="T" /> to gather them; Whisk tries again as new mail arrives.</span>
+      <span className="topic-head-desc">Inbox conversations no topic claimed. Select some and press <KeyCap spec="T" />{" to gather them; " + __BRAND__.name + " tries again as new mail arrives."}</span>
     </div></div>;
   }
   const c = s.clusters[clusterId];
@@ -42,7 +42,7 @@ export function TopicHead({ clusterId, threads }: { clusterId: string; threads: 
       {back}
       {parent && !parent.deleted && <button className="topic-crumb" style={{ ["--hue" as any]: parent.hue }} onClick={() => st.setView(`cluster:${parent._id}`)} title={parent.description || undefined}>in {parent.name}</button>}
       <span className="topic-head-desc">
-        <span className="topic-head-gist" title={c.description || undefined}>{gist(c.description) || <em>No description yet — add one so Whisk knows what joins this topic.</em>}</span>
+        <span className="topic-head-gist" title={c.description || undefined}>{gist(c.description) || <em>{"No description yet — add one so " + __BRAND__.name + " knows what joins this topic."}</em>}</span>
         <em>{meta}</em>
       </span>
       <button className="topic-back topic-edit" aria-expanded={editing} onClick={() => setEditing(!editing)}>Edit</button>

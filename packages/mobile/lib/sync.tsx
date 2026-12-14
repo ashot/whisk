@@ -5,9 +5,13 @@ import { api } from "@mail/convex/convex/_generated/api";
 import { createKVCache, createPersistence, deriveRegistryMaps } from "@mail/platform";
 import { drainDeltaPages } from "@mail/shared/src/store/deltaPages";
 import { mailStore } from "@mail/shared/src/store/mailStore";
+import { L, type Thread } from "@mail/shared/src/store/types";
+import { bindDetailCache, type DetailCacheBinding } from "@mail/shared/src/store/detailCache";
 import { MAIL_PLATFORM_CONFIG } from "@mail/shared/src/store/registry";
 import { setRemoteSearch, type RemoteSearchPage } from "@mail/shared/src/store/searchBridge";
 import { setHeadersFetcher } from "@mail/shared/src/store/headersBridge";
+import { serverAiClient, setAiClient } from "@mail/shared/src/store/aiBridge";
+import { makeFunctionReference } from "convex/server";
 import { setPlatformEnv } from "@mail/shared/src/env";
 import { convexClient } from "./convex";
 import { sqliteKV } from "./kv";
@@ -31,6 +35,7 @@ setPlatformEnv({
     saveLogin(token).catch((e) => console.warn("[login] could not save the token", e));
   },
   uuid: () => Crypto.randomUUID(),
+  productName: "Whisk",
 });
 
 /** The stored login, readable before the cache has hydrated, so work that
@@ -73,6 +78,38 @@ export async function loadThreadMessages(token: string, target: ThreadTarget, re
 }
 
 let booted = false;
+let detailCache: DetailCacheBinding | null = null;
+
+// How many of the newest inbox threads keep their messages on the device, so
+// they open instantly and offline even if never opened here before.
+const PREFETCH_THREADS = 30;
+let prefetching = false;
+// Thread gmail id -> message count it was last fetched at, so a thread whose
+// server copy holds fewer messages than the row counts is asked once per change.
+const prefetched = new Map<string, number>();
+
+/** Make sure the newest inbox threads have their messages on disk: read the
+ *  cached copy, and ask the server only for a thread missing or behind. */
+async function prefetchInbox(token: string): Promise<void> {
+  if (prefetching || !detailCache) return;
+  prefetching = true;
+  try {
+    const threads = Object.values(mailStore.getState().threads as Record<string, Thread>)
+      .filter((t) => t.label_ids.includes(L.INBOX) && t._id !== t.client_id)
+      .sort((a, b) => b.last_at - a.last_at)
+      .slice(0, PREFETCH_THREADS);
+    for (const t of threads) {
+      if (mailStore.getState().authToken !== token) return;
+      await detailCache.warm(t.gmail_id);
+      const have = mailStore.getState().threadMessages[t.gmail_id]?.length ?? 0;
+      if (have >= t.message_count || prefetched.get(t.gmail_id) === t.message_count) continue;
+      prefetched.set(t.gmail_id, t.message_count);
+      await loadThreadMessages(token, { gmail_id: t.gmail_id, account_id: t.account_id }).catch(() => {});
+    }
+  } finally {
+    prefetching = false;
+  }
+}
 const maps = deriveRegistryMaps(MAIL_PLATFORM_CONFIG.registry);
 const kvCache = createKVCache(MAIL_PLATFORM_CONFIG, sqliteKV, maps);
 
@@ -88,6 +125,9 @@ export function boot(): void {
   if (booted) return;
   booted = true;
 
+  // Thread messages persist through the cache's detail rows, so a thread
+  // read before opens from disk, offline included.
+  detailCache = bindDetailCache(mailStore as never, kvCache);
   const persistence = createPersistence(
     MAIL_PLATFORM_CONFIG,
     mailStore as never,
@@ -120,6 +160,15 @@ export function boot(): void {
       cursor: cursor ?? undefined,
     })) as RemoteSearchPage;
   });
+
+  // The store's AI gestures (a placement teaching its lens) reach the model
+  // through this seam; the token is read at call time.
+  setAiClient(
+    serverAiClient(
+      (path, args) => convexClient().action(makeFunctionReference<"action">(path), args),
+      () => mailStore.getState().authToken ?? undefined,
+    ),
+  );
 
   setHeadersFetcher(async (messageGmailId) =>
     await convexClient().action(api.gmail.attachments.messageHeaders, {
@@ -185,7 +234,9 @@ export function useMailSync(): void {
           page,
           (since) => c.query(api.sync.listThreads, { token, since }),
           (rows) => mailStore.getState().syncTable("threads", rows),
-        ).catch(() => {}); // A lost page re-arrives on the next server tick.
+        )
+          .then(() => prefetchInbox(token))
+          .catch(() => {}); // A lost page re-arrives on the next server tick.
       }),
     ];
 

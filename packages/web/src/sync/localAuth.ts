@@ -1,14 +1,14 @@
 import { useAuthToken } from "@convex-dev/auth/react";
 import { createDurableAuthStorage, createLocalAuth } from "@platform/auth/web";
 
-// Convex Auth's client state for whisk, namespaced "mail". The durable
+// Convex Auth's client state, namespaced per brand (brand.config.ts). The durable
 // storage dual-writes localStorage and IndexedDB so a login survives storage
 // pressure; the local auth signal is what rendering gates on (the server
 // round trip is only for authed side effects).
 
-export const localAuth = createLocalAuth("mail");
+export const localAuth = createLocalAuth(__BRAND__.storage.auth);
 
-export const durableAuth = createDurableAuthStorage({ dbName: "mail-auth" });
+export const durableAuth = createDurableAuthStorage({ dbName: __BRAND__.storage.authDb });
 
 /**
  * Local-first "signed in" signal. Same rule as the platform package's

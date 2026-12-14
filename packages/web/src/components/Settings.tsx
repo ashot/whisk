@@ -69,14 +69,19 @@ function AccountCard({ account }: { account: Account }): React.ReactElement {
           {health.kind !== "busy" && <span className="settings-status-dot" aria-hidden />}
           {health.label}
         </div>
-        {health.detail && <div className="settings-account-detail">{health.detail}</div>}
+        {health.detail && (
+          <div className="settings-account-detail">
+            {/* Union Mail: Union holds the grant, so Union is who reconnects it. */}
+            {__BRAND__.embedded && health.kind === "reconnect"
+              ? "Union lost access to this mailbox. Reconnect to give it back and resume syncing."
+              : health.detail}
+          </div>
+        )}
       </div>
       <div className="settings-account-actions">
         {confirming ? (
           <>
-            <span className="settings-confirm-text">
-              Revokes Whisk's access and deletes its synced copy. Your mail stays in Gmail.
-            </span>
+            <span className="settings-confirm-text">{"Revokes " + __BRAND__.name + "'s access and deletes its synced copy. Your mail stays in Gmail."}</span>
             <button
               className="settings-btn is-danger"
               disabled={busy === "disconnect"}
@@ -104,9 +109,12 @@ function AccountCard({ account }: { account: Account }): React.ReactElement {
                 Sync now
               </button>
             )}
-            <button className="settings-btn is-quiet" onClick={() => setConfirming(true)}>
-              Disconnect…
-            </button>
+            {/* Union Mail's mailbox is Union's to connect and disconnect. */}
+            {!__BRAND__.embedded && (
+              <button className="settings-btn is-quiet" onClick={() => setConfirming(true)}>
+                Disconnect…
+              </button>
+            )}
           </>
         )}
       </div>
@@ -169,15 +177,13 @@ export function Settings(): React.ReactElement {
               + Add another Gmail account
             </button>
           )}
-          <p className="settings-note">
-            Mail syncs in the background every two minutes while a mailbox is connected, and
-            on the spot when you open Whisk.
-          </p>
+          <p className="settings-note">{"Mail syncs in the background every two minutes while a mailbox is connected, and on the spot when you open " + __BRAND__.name + "."}</p>
         </section>
 
         <NotificationSettings />
         <TopicSettings />
-        <CalendarSettings />
+        {/* Union Mail has no calendar access yet. */}
+        {!__BRAND__.embedded && <CalendarSettings />}
 
         <section className="settings-section">
           <h3 className="help-group-title">Appearance</h3>
@@ -190,9 +196,9 @@ export function Settings(): React.ReactElement {
         </section>
 
         <section className="settings-section">
-          <h3 className="help-group-title">Whisk</h3>
+          <h3 className="help-group-title">{__BRAND__.name}</h3>
           <div className="settings-row">
-            <span>Memories — what Whisk knows about you</span>
+            <span>{"Memories — what " + __BRAND__.name + " knows about you"}</span>
             <button
               className="settings-btn"
               onClick={() => {
@@ -209,17 +215,21 @@ export function Settings(): React.ReactElement {
 
         <ConnectedApps />
 
-        <Terminals />
+        {/* The CLI only knows whisk.email's deployment, so not in Union Mail yet. */}
+        {!__BRAND__.embedded && <Terminals />}
 
-        <section className="settings-section">
-          <h3 className="help-group-title">This device</h3>
-          <div className="settings-row">
-            <span>Sign out here. Your mailboxes stay connected for other devices.</span>
-            <button className="settings-btn is-quiet" onClick={() => void signOut()}>
-              Sign out
-            </button>
-          </div>
-        </section>
+        {/* Union Mail: a member signs out of Union, not of Mail inside it. */}
+        {!__BRAND__.embedded && (
+          <section className="settings-section">
+            <h3 className="help-group-title">This device</h3>
+            <div className="settings-row">
+              <span>Sign out here. Your mailboxes stay connected for other devices.</span>
+              <button className="settings-btn is-quiet" onClick={() => void signOut()}>
+                Sign out
+              </button>
+            </div>
+          </section>
+        )}
 
         <footer className="settings-foot">
           <a href="/privacy/" target="_blank" rel="noreferrer">

@@ -23,6 +23,7 @@ import type * as ai_privacyJudge from "../ai/privacyJudge.js";
 import type * as ai_profile from "../ai/profile.js";
 import type * as ai_suggest from "../ai/suggest.js";
 import type * as ai_summarize from "../ai/summarize.js";
+import type * as appEvents from "../appEvents.js";
 import type * as auth from "../auth.js";
 import type * as calendar_api from "../calendar/api.js";
 import type * as calendar_demo from "../calendar/demo.js";
@@ -47,6 +48,7 @@ import type * as http from "../http.js";
 import type * as lenses from "../lenses.js";
 import type * as lib_accounts from "../lib/accounts.js";
 import type * as lib_actionAuth from "../lib/actionAuth.js";
+import type * as lib_appEvents from "../lib/appEvents.js";
 import type * as lib_apps from "../lib/apps.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_categorize from "../lib/categorize.js";
@@ -57,6 +59,7 @@ import type * as lib_privacy from "../lib/privacy.js";
 import type * as lib_pushPlan from "../lib/pushPlan.js";
 import type * as lib_rows from "../lib/rows.js";
 import type * as lib_threads from "../lib/threads.js";
+import type * as lib_union from "../lib/union.js";
 import type * as meetingPush from "../meetingPush.js";
 import type * as memories from "../memories.js";
 import type * as migrations from "../migrations.js";
@@ -65,6 +68,7 @@ import type * as push from "../push.js";
 import type * as reminders from "../reminders.js";
 import type * as search from "../search.js";
 import type * as sync from "../sync.js";
+import type * as union from "../union.js";
 
 import type {
   ApiFromModules,
@@ -88,6 +92,7 @@ declare const fullApi: ApiFromModules<{
   "ai/profile": typeof ai_profile;
   "ai/suggest": typeof ai_suggest;
   "ai/summarize": typeof ai_summarize;
+  appEvents: typeof appEvents;
   auth: typeof auth;
   "calendar/api": typeof calendar_api;
   "calendar/demo": typeof calendar_demo;
@@ -112,6 +117,7 @@ declare const fullApi: ApiFromModules<{
   lenses: typeof lenses;
   "lib/accounts": typeof lib_accounts;
   "lib/actionAuth": typeof lib_actionAuth;
+  "lib/appEvents": typeof lib_appEvents;
   "lib/apps": typeof lib_apps;
   "lib/auth": typeof lib_auth;
   "lib/categorize": typeof lib_categorize;
@@ -122,6 +128,7 @@ declare const fullApi: ApiFromModules<{
   "lib/pushPlan": typeof lib_pushPlan;
   "lib/rows": typeof lib_rows;
   "lib/threads": typeof lib_threads;
+  "lib/union": typeof lib_union;
   meetingPush: typeof meetingPush;
   memories: typeof memories;
   migrations: typeof migrations;
@@ -130,6 +137,7 @@ declare const fullApi: ApiFromModules<{
   reminders: typeof reminders;
   search: typeof search;
   sync: typeof sync;
+  union: typeof union;
 }>;
 
 /**

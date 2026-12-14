@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:union": "VITE_BRAND=union vite build --mode union",
+    "dev:union": "VITE_BRAND=union vite --mode union --port 3410 --strictPort",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },

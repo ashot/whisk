@@ -11,7 +11,11 @@ import { durableAuth, localAuth } from "./sync/localAuth";
 import { attachDesktop } from "./desktop";
 import { startNotifier } from "./lib/notifier";
 import { mailStore } from "./store/mailStore";
+import { bootUnionFrame } from "./union/boot";
+import { setPlatformEnv } from "@mail/shared/src/env";
 
+// Shared copy (toasts, notifications, account health) names this build.
+setPlatformEnv({ productName: __BRAND__.name });
 registerBindings();
 keyEngine.attach(window);
 // Dev only: the store on a global, so a devtools session (Chrome or the
@@ -23,6 +27,8 @@ attachDesktop();
 startNotifier();
 // A same-tab Google sign-in returns here with the token in the fragment.
 consumeAuthFragment();
+// Union Mail: the framing Union page hands the session over (union/frame.ts).
+if (__BRAND__.embedded) bootUnionFrame();
 
 // The static landing served no-JS visitors and crawlers; the app owns the
 // page from here.

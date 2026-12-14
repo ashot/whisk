@@ -52,7 +52,8 @@ const calendarKeys = () => {
 };
 
 export const BINDINGS: Binding[] = [
-  { keys: "g e", context: READING, group: "Go to", description: "Calendar", handler: go("calendar") },
+  // Union Mail asks Google for no calendar access yet: no Calendar view.
+  ...(__BRAND__.embedded ? [] : [{ keys: "g e", context: READING, group: "Go to", description: "Calendar", handler: go("calendar") } as Binding]),
   { keys: "g i", context: "settings", when: calendarKeys, group: "Calendar", description: "Inbox", handler: go("inbox") },
   { keys: "g ,", context: "settings", when: calendarKeys, group: "Calendar", description: "Settings", handler: () => S().setSettings(true) },
   { keys: "?", context: "settings", when: calendarKeys, group: "Calendar", description: "Keyboard help", handler: () => S().setHelp(true) },
@@ -131,8 +132,8 @@ export const BINDINGS: Binding[] = [
   { keys: "u", context: READING, group: "Actions", description: "Undo last action", handler: () => S().undo() },
 
   // ——— Whisk AI ———
-  { keys: "t", context: "thread", group: "Whisk", description: "Summarize conversation", handler: () => S().summarizeThread() },
-  { keys: "R", context: "thread", group: "Whisk", description: "Draft the reply for me", handler: () => S().aiDraftReply() },
+  { keys: "t", context: "thread", group: __BRAND__.name, description: "Summarize conversation", handler: () => S().summarizeThread() },
+  { keys: "R", context: "thread", group: __BRAND__.name, description: "Draft the reply for me", handler: () => S().aiDraftReply() },
 
   // ——— Sweep ———
   { keys: "j", context: "sweep", group: "Sweep", description: "Next card", handler: () => S().moveSweep(1) },

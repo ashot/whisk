@@ -1,5 +1,6 @@
 import { internal } from "../_generated/api";
 import { Id } from "../_generated/dataModel";
+import { fetchUnionAccessToken, unionNeedsReconnect, type UnionBroker } from "../lib/union";
 import { normalizeLabels } from "../lib/threads";
 import type { SendAs } from "@mail/shared/src/lib/sendAs";
 
@@ -460,7 +461,7 @@ export async function getAccessToken(
     accountId,
   });
   if (!credentials) throw new Error("No Gmail credentials for this account");
-  if (credentials.expiry - EXPIRY_SKEW_MS > Date.now()) {
+  if (credentials.access_token && credentials.expiry - EXPIRY_SKEW_MS > Date.now()) {
     return credentials.access_token;
   }
 
@@ -468,17 +469,50 @@ export async function getAccessToken(
   const existing = refreshInFlight.get(key);
   if (existing) return await existing;
 
-  const pending = refreshAccessToken(ctx, accountId, credentials.refresh_token)
-    .finally(() => refreshInFlight.delete(key));
+  // A brokered account's grant lives with its broker (Union); every other
+  // account refreshes its own grant at Google.
+  const pending = (
+    credentials.broker
+      ? refreshFromUnion(ctx, accountId, credentials.broker)
+      : refreshAccessToken(ctx, accountId, credentials.refresh_token)
+  ).finally(() => refreshInFlight.delete(key));
   refreshInFlight.set(key, pending);
   return await pending;
+}
+
+/**
+ * A fresh token from Union for a brokered account, cached in the credentials
+ * row like a Google refresh. Union's refusals that need the member to
+ * reconnect Google surface as "Token refresh failed", the sync error the
+ * apps already read as a revoked grant (shared accountHealth).
+ */
+async function refreshFromUnion(
+  ctx: ActionCtx,
+  accountId: Id<"accounts">,
+  broker: UnionBroker,
+): Promise<string> {
+  const result = await fetchUnionAccessToken(broker);
+  if (!result.ok) {
+    const message = unionNeedsReconnect(result.status) ? "Token refresh failed" : "Union token request failed";
+    throw new GmailApiError(message, result.status, result.body);
+  }
+  await ctx.runMutation(internal.gmail.oauth.storeCredentials, {
+    accountId,
+    access_token: result.token.accessToken,
+    expiry: result.token.expiresAt,
+    scopes: result.token.scopes,
+  });
+  return result.token.accessToken;
 }
 
 async function refreshAccessToken(
   ctx: ActionCtx,
   accountId: Id<"accounts">,
-  refreshToken: string,
+  refreshToken: string | undefined,
 ): Promise<string> {
+  if (!refreshToken) {
+    throw new GmailApiError("Token refresh failed", 401, "no refresh token stored: reconnect the mailbox");
+  }
   const { clientId, clientSecret } = requireOauthConfig();
   const response = await fetch(TOKEN_URL, {
     method: "POST",

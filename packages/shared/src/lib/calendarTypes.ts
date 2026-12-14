@@ -48,6 +48,8 @@ export type CalendarEvent = {
   my_response?: CalendarResponse;
   recurring_event_id?: string;
   recurring?: boolean;
+  /** Google id of the calendar this event copies (Notion Calendar links). */
+  source_calendar?: string;
   pending_outbound?: string;
   write_error?: string;
   updated_at: number;

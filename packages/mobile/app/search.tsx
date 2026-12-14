@@ -13,6 +13,7 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { mailStore } from "@mail/shared/src/store/mailStore";
 import { openThreadScreen } from "../lib/openThread";
+import { importanceMenu } from "../lib/importanceMenu";
 import type { Thread } from "@mail/shared/src/store/types";
 import { useCoarseNow } from "@mail/platform";
 import { chipsFor, primaryAccount, visibleThreadsFor } from "../lib/account";
@@ -116,7 +117,7 @@ export default function SearchScreen(): React.ReactElement {
           data={threads}
           keyExtractor={(item) => item._id}
           keyboardShouldPersistTaps="handled"
-          onEndReached={() => st().loadMoreSearch()}
+          onEndReached={() => st().loadMore()}
           onEndReachedThreshold={0.6}
           ListFooterComponent={
             searching && threads.length > 0 ? (
@@ -131,6 +132,7 @@ export default function SearchScreen(): React.ReactElement {
               now={now}
               t={t}
               onPress={() => openThreadScreen(item._id)}
+              onLongPress={() => importanceMenu(item._id)}
               onArchive={() => st().archive([item._id])}
               onTrash={() => st().trash([item._id])}
               onStar={() => st().toggleStar(item._id)}

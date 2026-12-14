@@ -70,7 +70,7 @@ export function MutedFoot({ item }: { item: Extract<InboxItem, { kind: "muted" }
  *  asleep until Whisk has read enough to have topics. */
 export function GroupToggle({ grouped, ready, off }: { grouped: boolean; ready: boolean; off: boolean }): React.ReactElement {
   const st = useMailStore.getState();
-  const why = off ? "Topics are off — turn them on in Settings" : "Whisk is still reading your inbox";
+  const why = off ? "Topics are off — turn them on in Settings" : __BRAND__.name + " is still reading your inbox";
   return (
     <span className="topic-segments list-grouping" role="group" aria-label="Show the inbox as">
       <button aria-pressed={!grouped} onClick={() => st.setInboxGrouped(false)} title="Every conversation, newest first (v)">List</button>
