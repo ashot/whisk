@@ -33,6 +33,7 @@ export default function ThreadScreen(): React.ReactElement | null {
   const s = (mailStore as any)((x: any) => x) as any;
   const scrollRef = useRef<ScrollView>(null);
   const [replying, setReplying] = useState(false);
+  const [editingRecipients, setEditingRecipients] = useState(false);
 
   const threadId = s.openThreadId ?? id;
   const thread: Thread | null = threadId ? s.threads[threadId] ?? null : null;
@@ -96,8 +97,10 @@ export default function ThreadScreen(): React.ReactElement | null {
   // The store picks up a reply or forward already drafted here.
   const startReply = (mode: "reply" | "replyAll" | "forward") => {
     st().startCompose(mode, thread.gmail_id);
+    setEditingRecipients(false);
     setReplying(true);
   };
+  const names = (list: Address[]) => list.map((a) => displayName(a, me)).join(", ");
 
   const forwarding = replyDraft?.mode === "forward";
   const canSend = !!replyDraft && replyDraft.to.length > 0 && !!replyDraft.body_text.trim();
@@ -196,6 +199,7 @@ export default function ThreadScreen(): React.ReactElement | null {
                   key={d.client_id}
                   onPress={() => {
                     st().openDraft(d.client_id);
+                    setEditingRecipients(false);
                     setReplying(true);
                   }}
                   style={[
@@ -222,15 +226,28 @@ export default function ThreadScreen(): React.ReactElement | null {
               ]}
             >
               <View style={styles.replyHead}>
-                <Text style={[styles.replyVerb, { color: t.inkFaint }]}>
-                  {/* A forward names its recipients in the To field below. */}
-                  {forwarding ? composeLabels(replyDraft.mode).title : composeLabels(replyDraft.mode).verb}{" "}
-                  {!forwarding && (
-                    <Text style={{ color: t.ink, fontFamily: fonts.uiSemiBold }}>
-                      {replyDraft.to.map((a: Address) => displayName(a, me)).join(", ")}
-                    </Text>
-                  )}
-                </Text>
+                {/* The recipient line opens To, Cc and Bcc for editing. */}
+                <Pressable
+                  hitSlop={6}
+                  onPress={() => setEditingRecipients(!editingRecipients)}
+                  style={styles.replySummary}
+                >
+                  <Text style={[styles.replyVerb, { color: t.inkFaint }]}>
+                    {forwarding ? composeLabels(replyDraft.mode).title : composeLabels(replyDraft.mode).verb}{" "}
+                    {!forwarding && (
+                      <Text style={{ color: t.ink, fontFamily: fonts.uiSemiBold }}>
+                        {names(replyDraft.to) || "…"}
+                      </Text>
+                    )}
+                    {replyDraft.cc.length > 0 && `  · cc ${names(replyDraft.cc)}`}
+                    {replyDraft.bcc.length > 0 && `  · bcc ${names(replyDraft.bcc)}`}
+                  </Text>
+                  <Ionicons
+                    name={editingRecipients ? "chevron-up" : "chevron-down"}
+                    size={14}
+                    color={t.inkFaint}
+                  />
+                </Pressable>
                 <Pressable
                   hitSlop={8}
                   onPress={() => {
@@ -241,14 +258,29 @@ export default function ThreadScreen(): React.ReactElement | null {
                   <Ionicons name="close" size={17} color={t.inkFaint} />
                 </Pressable>
               </View>
-              {forwarding && (
-                <View style={styles.forwardTo}>
+              {/* A forward always shows its To field, since it starts empty. */}
+              {(forwarding || editingRecipients) && (
+                <View style={styles.recipients}>
                   <AddressField
                     label="To"
                     value={replyDraft.to}
                     autoFocus={replyDraft.to.length === 0}
                     onChange={(to) => st().updateComposeDraft({ to })}
                   />
+                  {editingRecipients && (
+                    <>
+                      <AddressField
+                        label="Cc"
+                        value={replyDraft.cc}
+                        onChange={(cc) => st().updateComposeDraft({ cc })}
+                      />
+                      <AddressField
+                        label="Bcc"
+                        value={replyDraft.bcc}
+                        onChange={(bcc) => st().updateComposeDraft({ bcc })}
+                      />
+                    </>
+                  )}
                 </View>
               )}
               <TextInput
@@ -385,9 +417,10 @@ const styles = StyleSheet.create({
   },
   draftCard: { borderStyle: "dashed" },
   draftBody: { fontFamily: fonts.ui, fontSize: 15, lineHeight: 22, paddingTop: 8 },
-  // The To field runs edge to edge of the reply box.
-  forwardTo: { marginHorizontal: -12, marginTop: 6 },
-  replyHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  // The recipient fields run edge to edge of the reply box.
+  recipients: { marginHorizontal: -12, marginTop: 6 },
+  replyHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  replySummary: { flex: 1, flexDirection: "row", alignItems: "center", gap: 4 },
   replyVerb: { fontFamily: fonts.ui, fontSize: 12.5, flex: 1 },
   replyInput: {
     fontFamily: fonts.ui,

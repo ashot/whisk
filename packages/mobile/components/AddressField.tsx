@@ -60,7 +60,7 @@ export function AddressField({
             keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder={value.length === 0 ? "name@example.com" : ""}
+            placeholder={value.length === 0 ? "name@example.com" : "Add someone"}
             placeholderTextColor={t.inkFaint}
             style={[styles.input, { color: t.ink }]}
           />
