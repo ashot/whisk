@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { adaptToTheme } from "./mailTheme";
+import { MAIL_THEME_FRAME_SCRIPT } from "./mailThemeFrame.generated";
 
 const DARK_PAGE = "#161310";
 
@@ -58,5 +59,37 @@ describe("adaptToTheme light", () => {
     expect(el(d, "a").hasAttribute("bgcolor")).toBe(false);
     expect(el(d, "b").getAttribute("style")).toBe("color:#000");
     expect(el(d, "c").getAttribute("style")).toBe("background:#0a66c2");
+  });
+});
+
+describe("mailThemeFrame script", () => {
+  test("the generated script matches mailTheme.ts", async () => {
+    const { buildMailThemeFrame, generatedPath } = await import("../../scripts/build-mail-theme-frame");
+    expect(await Bun.file(generatedPath).text()).toBe(await buildMailThemeFrame());
+  });
+
+  test("run in the frame, it lifts a Gmail reply's dark ink off the dark page", () => {
+    const win = new Window();
+    const d = win.document as unknown as Document;
+    d.documentElement.dataset.mailTheme = "dark";
+    d.documentElement.dataset.mailPage = DARK_PAGE;
+    d.body.innerHTML = `<div dir="ltr"><div id="a" style="color:rgb(34,34,34);font-family:Arial">Hi Ashot,</div></div>`;
+    win.eval(MAIL_THEME_FRAME_SCRIPT);
+    expect(el(d, "a").getAttribute("style")).toBe("font-family:Arial");
+  });
+
+  // The host inlines the script in <head>, where it runs before the mail is
+  // parsed, so it must wait for the body rather than fit an empty one.
+  test("run from <head> while the page parses, it waits for DOMContentLoaded", () => {
+    const win = new Window();
+    const d = win.document as unknown as Document;
+    d.documentElement.dataset.mailTheme = "dark";
+    d.documentElement.dataset.mailPage = DARK_PAGE;
+    Object.defineProperty(d, "readyState", { configurable: true, get: () => "loading" });
+    win.eval(MAIL_THEME_FRAME_SCRIPT);
+    d.body.innerHTML = `<div id="a" style="color:rgb(34,34,34);font-family:Arial">Hi Ashot,</div>`;
+    expect(el(d, "a").getAttribute("style")).toBe("color:rgb(34,34,34);font-family:Arial");
+    d.dispatchEvent(new win.Event("DOMContentLoaded") as unknown as Event);
+    expect(el(d, "a").getAttribute("style")).toBe("font-family:Arial");
   });
 });

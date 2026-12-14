@@ -5,7 +5,7 @@ import { attachmentUrl } from "../sync/ConvexSync";
 import { splitQuotedHtml } from "../lib/quotedHtml";
 import { QuotedFold } from "./QuotedFold";
 import { currentTheme, useTheme } from "../lib/theme";
-import { adaptToTheme } from "../lib/mailTheme";
+import { adaptToTheme } from "@mail/shared/src/lib/mailTheme";
 import { lostImageCss, watchLostImages } from "../lib/lostImages";
 
 // HTML mail renders inside a sandboxed iframe: scripts are stripped by

@@ -149,7 +149,7 @@ export function isAllowedReturnUrl(app: ConnectedApp, raw: string): boolean {
   if (url.protocol !== "https:" && !(local && url.protocol === "http:")) return false;
   const extra = (process.env[app.returnUrlsEnv] ?? "")
     .split(",")
-    .map((s) => s.trim())
+    .map((s: string) => s.trim())
     .filter(Boolean);
   const allowed = new Set<string>();
   for (const entry of [...app.returnUrls, ...extra]) {

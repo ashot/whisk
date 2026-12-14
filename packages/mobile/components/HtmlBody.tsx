@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from "react";
 import { Linking } from "react-native";
 import { WebView } from "react-native-webview";
+import { MAIL_THEME_FRAME_SCRIPT } from "@mail/shared/src/lib/mailThemeFrame.generated";
 import { fonts, type Theme } from "../lib/theme";
 
 // HTML mail in an auto-height WebView — the native analogue of the web app's
 // sandboxed iframe. Scripts are stripped before insertion AND JS in the frame
-// is limited to our measuring snippet; links open in the system browser, never
+// is limited to our measuring and color-fitting snippets; links open in the system browser, never
 // navigate the frame.
 
 function stripActiveContent(html: string): string {
@@ -50,8 +51,6 @@ export function HtmlBody({
 
   const doc = useMemo(() => {
     const safe = stripActiveContent(html);
-    // Near-white body backgrounds sit on the warm page instead of pasting a
-    // white card over it (same trick as the web reader).
     const css = `
       html, body { margin: 0; padding: 0; background: transparent; }
       body {
@@ -65,10 +64,16 @@ export function HtmlBody({
       pre { white-space: pre-wrap; }
       table { max-width: 100% !important; }
     `;
-    return `<!doctype html><html style="color-scheme: ${mode};"><head>
+    // The mail's inline colors assume a white page. The frame script fits them
+    // to this one once the body parses, before first paint, with the web
+    // reader's pass: near-white backgrounds drop in light mode, dark ink falls
+    // back to the theme's in dark. It sits in <head>, ahead of the mail, so
+    // unclosed markup in the mail cannot swallow it.
+    return `<!doctype html><html style="color-scheme: ${mode};" data-mail-theme="${mode}" data-mail-page="${t.bg}"><head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
       <style>${css}</style>
+      <script>${MAIL_THEME_FRAME_SCRIPT}</script>
     </head><body>${safe}</body></html>`;
   }, [html, t, mode]);
 

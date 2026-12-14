@@ -1,6 +1,7 @@
 // HTML mail carries inline colors chosen for a white page. These passes fit
 // them to the page the mail actually sits on, before it reaches the frame.
-import type { Theme } from "./theme";
+/** Which reading theme the mail is drawn in. */
+export type MailTheme = "light" | "dark";
 
 // Near-white: every channel high and the color effectively opaque. Covers
 // #fff/#f7f7f7-style backgrounds without touching brand colors.
@@ -67,7 +68,7 @@ function paintsBackground(el: Element): boolean {
  *  colors. In dark theme whites stay (the mail's ink assumes them), but dark
  *  text with nothing painted behind it would vanish into the page, so it
  *  falls back to the theme's ink. `pageBg` is the color the mail sits on. */
-export function adaptToTheme(root: Document, theme: Theme, pageBg: string): void {
+export function adaptToTheme(root: Document, theme: MailTheme, pageBg: string): void {
   if (theme === "light") {
     for (const el of Array.from(root.body.querySelectorAll("*"))) {
       const bgcolor = el.getAttribute("bgcolor");
