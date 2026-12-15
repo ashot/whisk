@@ -11,7 +11,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { createExpoTransport, type PushMessage, type PushTarget } from "@platform/push/transports";
 import { normalizePrefs } from "@mail/shared/src/lib/notifications";
-import { calendarPreferences } from "@mail/shared/src/lib/calendar";
+import { calendarPrefsOf } from "@mail/shared/src/lib/calendar";
 import {
   STARTING_GRACE_MS,
   meetingKey,
@@ -44,7 +44,7 @@ export const claimDue = internalMutation({
     for (const [userId, phones] of phonesByUser) {
       const state = await ctx.db.query("client_state").withIndex("by_user", (q) => q.eq("user_id", userId)).unique();
       const prefs = normalizePrefs(state?.notifications);
-      const calendarPrefs = calendarPreferences(state?.calendar);
+      const calendarPrefs = calendarPrefsOf(state);
       const { enabled, minutesBefore } = meetingPreferences(calendarPrefs);
       if (!prefs.enabled || !enabled) continue;
 

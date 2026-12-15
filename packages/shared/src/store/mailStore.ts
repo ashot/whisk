@@ -1,11 +1,15 @@
-import type { Calendar, CalendarEvent } from "../lib/calendarTypes";
+import type { Calendar, CalendarEvent, CalendarEventInput, CalendarMobileView } from "../lib/calendarTypes";
+import { calendarErrorMessage, calendarKey, calendarPrefsOf, calendarWriteToast, hiddenCalendarKeys } from "../lib/calendar";
+import { meetingPreferences } from "../lib/meetingAlerts";
 import {
   action,
   sync,
   createLocalFirstStore,
   createSyncEngine,
+  isPermanentDispatchError,
   type PendingEntry,
 } from "@mail/platform";
+import { findEvent, isLocalEvent, unsavedEvent } from "../lib/calendarLayout";
 import {
   L,
   type Account,
@@ -73,9 +77,31 @@ export type Toast = {
   text: string;
   kind: "info" | "undo" | "error";
   expiresAt: number;
+  /** The event the toast is about: tapping it opens the event. */
+  eventId?: string;
 };
 
-type UndoEntry = { label: string; ops: ThreadOp[] };
+/** What Undo takes back: thread label ops to invert, or a deleted event to
+ *  put back (created again from its fields). */
+type UndoEntry = { label: string; ops: ThreadOp[]; event?: CreateEventPayload };
+
+/** Which event a calendar write names. google_id may be the local
+ *  "local-event-<client_id>" of an event created here and not synced yet;
+ *  the server resolves it by client id. */
+export type EventTarget = {
+  account_id: string;
+  calendar_google_id: string;
+  google_id: string;
+};
+export type CreateEventPayload = CalendarEventInput & { client_id: string };
+export type EventPatch = Partial<
+  Pick<CalendarEventInput, "summary" | "description" | "location" | "start" | "end" | "all_day" | "attendees">
+>;
+
+/** A client id for a new event. */
+export function newEventClientId(): string {
+  return `event-${platformEnv().uuid()}`;
+}
 
 export type SendPayload = {
   client_id: string;
@@ -105,6 +131,43 @@ export type MailState = {
   calendarDialogOpen: boolean;
   setCalendarState: (state: { calendarReady?: boolean; calendarSyncError?: string | null; calendarOpenId?: string | null; calendarDialogOpen?: boolean }) => void;
   pruneCalendarAccounts: (ids: string[]) => void;
+
+  // ——— calendar writes (optimistic, dispatched; see calendar/write.ts) ———
+  /** Create an event. The row shows at once under `client_id` (mint one with
+   *  newEventClientId() and keep it for the draft, so a double submit is one
+   *  event); the server row replaces it on sync. */
+  createEvent: (payload: CreateEventPayload) => void;
+  /** Change the fields in `patch` (only what the person changed). */
+  updateEvent: (payload: EventTarget & { patch: EventPatch }) => void;
+  deleteEvent: (payload: EventTarget) => void;
+  rsvpEvent: (payload: EventTarget & { response: "accepted" | "tentative" | "declined" }) => void;
+  /** Re-queue this account's calendar writes Google refused. */
+  retryCalendarWrites: (payload: { account_id: string }) => void;
+  /** Give up on this event's writes Google refused: the server closes them
+   *  and reads Google's copy back over the refused values. */
+  discardCalendarWrite: (payload: EventTarget) => void;
+  /** Local only: record a write the server refused on its row. */
+  markEventWriteError: (id: string, message: string | null, refused?: "create" | "change", stub?: CalendarEvent) => void;
+  /** Local only: drop a created event the server never accepted. */
+  discardEvent: (id: string) => void;
+  /** Try a failed event again: re-send an unsaved create, else re-queue the
+   *  account's refused writes. */
+  retryEvent: (id: string) => void;
+  /** Send a refused create again with `patch` applied: the edit lands on the
+   *  local row and goes to the server as a create, since it holds no row to
+   *  update. When the refusal tied the client id itself (a draft already
+   *  created with other details) the event takes a new client id. Returns the
+   *  id the event now goes by. */
+  resendLocalEvent: (id: string, patch?: EventPatch) => string | undefined;
+  /** Show or hide one calendar (calendarKey) across the app. */
+  toggleCalendar: (key: string) => void;
+  setCalendarHidden: (key: string, hidden: boolean) => void;
+  /** Hide exactly these calendars (calendarKey) and show every other one:
+   *  Show all is `[]`, Hide all is every key. */
+  setHiddenCalendars: (keys: string[]) => void;
+  setMeetingAlerts: (patch: { enabled?: boolean; minutesBefore?: number }) => void;
+  /** The phone calendar's view mode, a synced pref beside the others. */
+  setCalendarMobileView: (view: CalendarMobileView) => void;
   threads: Record<string, Thread>;
   /** Detail cache: messages per thread, keyed by thread gmail_id, date asc. */
   threadMessages: Record<string, Message[]>;
@@ -302,7 +365,7 @@ export type MailState = {
   setSweepFocus: (id: string, index: number) => void;
   setPendingKeys: (keys: string[]) => void;
   dismissToast: (id: number) => void;
-  pushToast: (text: string, kind?: Toast["kind"]) => void;
+  pushToast: (text: string, kind?: Toast["kind"], about?: { eventId?: string }) => void;
 
   // ——— high-level mail gestures ———
   archive: (ids?: string[]) => void;
@@ -358,6 +421,196 @@ export type MailState = {
 };
 
 let toastSeq = 1;
+
+// ————— calendar write helpers —————
+
+const LOCAL_EVENT = "local-event-";
+
+/** The row a calendar write names, by its Google id or, for an event made
+ *  here and not synced yet, by "local-event-<client_id>". */
+function eventRow(s: { events: Record<string, CalendarEvent> }, target: EventTarget): CalendarEvent | undefined {
+  const clientId = target.google_id.startsWith(LOCAL_EVENT) ? target.google_id.slice(LOCAL_EVENT.length) : null;
+  for (const id in s.events) {
+    const row = s.events[id];
+    if (row.account_id !== target.account_id || row.calendar_google_id !== target.calendar_google_id) continue;
+    if (row.google_id === target.google_id || (clientId && row.client_id === clientId)) return row;
+  }
+  return undefined;
+}
+
+/** Guests as the server stores them: trimmed, lowercase, once each. */
+function guestEmails(emails: string[] | undefined): string[] {
+  return [...new Set((emails ?? []).map((email) => email.trim().toLowerCase()))];
+}
+
+/** The row a create shows until the server's replaces it (the events altKey
+ *  is client_id). Shaped like createEvent's insert in calendar/write.ts. */
+function eventStub(payload: CreateEventPayload, now: number): CalendarEvent {
+  return {
+    _id: payload.client_id,
+    client_id: payload.client_id,
+    account_id: payload.account_id,
+    calendar_google_id: payload.calendar_google_id,
+    google_id: `${LOCAL_EVENT}${payload.client_id}`,
+    summary: payload.summary.trim(),
+    ...(payload.description !== undefined ? { description: payload.description.trim() } : {}),
+    ...(payload.location !== undefined ? { location: payload.location.trim() } : {}),
+    start: payload.start,
+    end: payload.end,
+    all_day: payload.all_day,
+    attendees: guestEmails(payload.attendees).map((email) => ({ email, response_status: "needsAction" })),
+    organizer: { email: payload.calendar_google_id, self: true },
+    status: "confirmed",
+    updated_at: now,
+  };
+}
+
+/** updateEvent's server patch, on the local row (a mutative draft). */
+function applyEventPatch(row: CalendarEvent, patch: EventPatch): void {
+  if (patch.summary !== undefined) row.summary = patch.summary.trim();
+  if (patch.description !== undefined) row.description = patch.description.trim();
+  if (patch.location !== undefined) row.location = patch.location.trim();
+  if (patch.start !== undefined) row.start = patch.start;
+  if (patch.end !== undefined) row.end = patch.end;
+  if (patch.all_day !== undefined) row.all_day = patch.all_day;
+  if (patch.attendees !== undefined) {
+    const previous = row.attendees.map((guest) => ({ ...guest }));
+    row.attendees = guestEmails(patch.attendees).map(
+      (email) =>
+        previous.find((guest) => guest.email.toLowerCase() === email) ?? {
+          email,
+          response_status: "needsAction",
+        },
+    );
+  }
+}
+
+/** A create refusal tied to its client id: the server already holds a row
+ *  under it (other details, or another calendar), so the same id is refused
+ *  again however often it is sent. */
+function createRefusalBindsId(message: string | undefined): boolean {
+  return !!message && /already (created|belongs)/i.test(message);
+}
+
+// Set while Undo puts a deleted event back, so its create says so.
+let restoringEvent = false;
+
+function pushCalendarToast(
+  s: MailState,
+  accountId: string,
+  what: "Created" | "Event" | "Reply" | "Deletion",
+  undo?: CreateEventPayload,
+): void {
+  const text = restoringEvent
+    ? "Event restored"
+    : calendarWriteToast(s.accounts[accountId]?.provider, what, platformEnv().isOnline());
+  if (!undo) {
+    s.toasts = [...s.toasts, { id: toastSeq++, text, kind: "info" as const, expiresAt: Date.now() + 2500 }];
+    return;
+  }
+  s.undoStack = [...s.undoStack.slice(-19), { label: text, ops: [], event: undo }];
+  s.toasts = [
+    ...s.toasts.filter((t) => t.kind !== "undo"),
+    // Long enough to read "Event deleted" and reach for Undo.
+    { id: toastSeq++, text, kind: "undo" as const, expiresAt: Date.now() + 8000 },
+  ];
+}
+
+/** How to put a deleted event back, when creating it again is faithful: a
+ *  single event with no other guests and no meeting Google attached (a copy
+ *  would re-invite guests, flatten a series, or lose its Meet link, since a
+ *  create only finds links in the location and notes). */
+function eventRestore(row: CalendarEvent): CreateEventPayload | undefined {
+  if (row.recurring || row.recurring_event_id) return undefined;
+  if (row.native_conference_url) return undefined;
+  if (row.attendees.some((guest) => !guest.self)) return undefined;
+  return {
+    client_id: newEventClientId(),
+    account_id: row.account_id,
+    calendar_google_id: row.calendar_google_id,
+    summary: row.summary,
+    ...(row.description ? { description: row.description } : {}),
+    ...(row.location ? { location: row.location } : {}),
+    start: row.start,
+    end: row.end,
+    all_day: row.all_day,
+  };
+}
+
+function liveCalendars(s: MailState): Calendar[] {
+  return Object.values(s.calendars).filter((calendar) => !calendar.deleted);
+}
+
+const CALENDAR_WRITES = new Set(["createEvent", "updateEvent", "deleteEvent", "rsvpEvent", "retryCalendarWrites"]);
+
+/** The toast when the server refuses a calendar write: one plain line per
+ *  action. Why it was refused is the event's own banner to say. */
+const CALENDAR_REFUSED: Record<string, string> = {
+  createEvent: "Couldn’t add this event",
+  updateEvent: "Couldn’t save your change to this event",
+  deleteEvent: "Couldn’t delete this event",
+  rsvpEvent: "Couldn’t send your reply",
+  retryCalendarWrites: "Couldn’t retry your calendar changes",
+};
+
+/**
+ * A calendar write the server refused for good. The engine has already
+ * taken the optimistic change back (or does so right after this runs), so
+ * on the next tick the refusal is written onto the row as write_error: a
+ * refused create keeps its row, marked, so the person can retry or discard
+ * it instead of watching it vanish.
+ */
+export function calendarWriteRefused(action: string, error: unknown, args: unknown): boolean {
+  if (!CALENDAR_WRITES.has(action) || !isPermanentDispatchError(error)) return false;
+  const payload = (Array.isArray(args) ? args[0] : args) as Record<string, any> | undefined;
+  const message = calendarErrorMessage(error);
+  setTimeout(() => {
+    const s = mailStore.getState();
+    const toast = (eventId?: string) => s.pushToast(CALENDAR_REFUSED[action], "error", { eventId });
+    if (!payload || action === "retryCalendarWrites") return toast();
+    if (action === "createEvent") {
+      const create = payload as CreateEventPayload;
+      const synced = Object.values(s.events).find(
+        (row) => row.client_id === create.client_id && row._id !== create.client_id,
+      );
+      if (synced) s.markEventWriteError(synced._id, message, "create");
+      else s.markEventWriteError(create.client_id, message, "create", eventStub(create, Date.now()));
+      toast(synced?._id ?? create.client_id);
+      return;
+    }
+    const row = eventRow(s, payload as EventTarget);
+    toast(row?._id);
+    if (!row) return;
+    s.markEventWriteError(row._id, message, "change");
+    // The event was never deleted, so its Undo would put a second copy on
+    // the calendar. Take the Undo away with the deletion.
+    if (action === "deleteEvent") dropEventUndo(row);
+  }, 0);
+  return true;
+}
+
+/** Whether an Undo entry restores this very event. */
+function restoresEvent(restore: CreateEventPayload, row: CalendarEvent): boolean {
+  return (
+    restore.account_id === row.account_id &&
+    restore.calendar_google_id === row.calendar_google_id &&
+    restore.start === row.start &&
+    restore.end === row.end &&
+    restore.summary === row.summary
+  );
+}
+
+function dropEventUndo(row: CalendarEvent): void {
+  const s = mailStore.getState();
+  let index = s.undoStack.length - 1;
+  while (index >= 0 && !(s.undoStack[index].event && restoresEvent(s.undoStack[index].event!, row))) index--;
+  if (index < 0) return;
+  mailStore.setState({
+    undoStack: s.undoStack.filter((_, i) => i !== index),
+    // The Undo toast acts on the top entry, so it goes only when this was it.
+    ...(index === s.undoStack.length - 1 ? { toasts: s.toasts.filter((t) => t.kind !== "undo") } : {}),
+  });
+}
 
 function newClientId(): string {
   return `draft-${platformEnv().uuid()}`;
@@ -527,13 +780,96 @@ const creator = (set: any, get: any) => ({
   calendarDialogOpen: false,
   setCalendarState: (state: Partial<MailState>) => set(state),
   pruneCalendarAccounts: (ids: string[]) => {
+    // Runs on every account and client pref echo, so it touches a slice
+    // only when a row there belongs to an account that left: a fresh
+    // `events` object would rebuild every calendar view for nothing.
     const state = get() as MailState;
     const roster = new Set(ids);
-    set({
-      calendars: Object.fromEntries(Object.entries(state.calendars).filter(([, row]) => roster.has(row.account_id))),
-      events: Object.fromEntries(Object.entries(state.events).filter(([, row]) => roster.has(row.account_id))),
-      calendarOpenId: state.calendarOpenId && roster.has(state.events[state.calendarOpenId]?.account_id ?? "") ? state.calendarOpenId : null,
+    const kept = <T extends { account_id: string }>(rows: Record<string, T>): Record<string, T> | null =>
+      Object.values(rows).every((row) => roster.has(row.account_id))
+        ? null
+        : Object.fromEntries(Object.entries(rows).filter(([, row]) => roster.has(row.account_id)));
+    const calendars = kept(state.calendars);
+    const events = kept(state.events);
+    if (!calendars && !events) return;
+    const patch: Partial<MailState> = {};
+    if (calendars) patch.calendars = calendars;
+    if (events) {
+      patch.events = events;
+      if (state.calendarOpenId && findEvent(state.events, state.calendarOpenId) && !findEvent(events, state.calendarOpenId))
+        patch.calendarOpenId = null;
+    }
+    set(patch);
+  },
+  retryEvent: (id: string) => {
+    const s = get() as MailState;
+    const row = findEvent(s.events, id);
+    if (!row) return;
+    if (unsavedEvent(row)) {
+      s.resendLocalEvent(row._id);
+      return;
+    }
+    // A refused edit, reply or delete was rolled back and never queued on
+    // the server: there is nothing to resend, so the refusal stays until
+    // the person dismisses it.
+    if (row.write_refused) return;
+    s.markEventWriteError(row._id, null);
+    s.retryCalendarWrites({ account_id: row.account_id });
+  },
+  resendLocalEvent: (id: string, patch: EventPatch = {}) => {
+    const s = get() as MailState;
+    const row = findEvent(s.events, id);
+    if (!row || !isLocalEvent(row)) return undefined;
+    const draft: CalendarEvent = { ...row, attendees: row.attendees.map((guest) => ({ ...guest })) };
+    applyEventPatch(draft, patch);
+    const fresh = createRefusalBindsId(row.write_error);
+    const clientId = fresh ? newEventClientId() : row._id;
+    const open = s.calendarOpenId === row._id;
+    if (fresh) s.discardEvent(row._id);
+    s.createEvent({
+      client_id: clientId,
+      account_id: draft.account_id,
+      calendar_google_id: draft.calendar_google_id,
+      summary: draft.summary,
+      description: draft.description,
+      location: draft.location,
+      start: draft.start,
+      end: draft.end,
+      all_day: draft.all_day,
+      attendees: draft.attendees.map((guest) => guest.email),
     });
+    if (fresh && open) s.setCalendarState({ calendarOpenId: clientId });
+    return clientId;
+  },
+  toggleCalendar: (key: string) => {
+    const s = get() as MailState;
+    const prefs = calendarPrefsOf(s.clientState);
+    s.setCalendarHidden(key, !hiddenCalendarKeys(liveCalendars(s), prefs).includes(key));
+  },
+  setCalendarHidden: (key: string, hidden: boolean) => {
+    const s = get() as MailState;
+    const prefs = calendarPrefsOf(s.clientState);
+    const keys = new Set(hiddenCalendarKeys(liveCalendars(s), prefs));
+    if (hidden) keys.add(key);
+    else keys.delete(key);
+    s.setHiddenCalendars([...keys]);
+  },
+  setHiddenCalendars: (keys: string[]) => {
+    const s = get() as MailState;
+    // Its own key, apart from meeting alerts (calendarPrefsOf).
+    s.setClientPref("calendarHidden", [...new Set(keys)]);
+  },
+  setMeetingAlerts: (patch: { enabled?: boolean; minutesBefore?: number }) => {
+    const s = get() as MailState;
+    const prefs = calendarPrefsOf(s.clientState);
+    s.setClientPref("calendarMeetings", { ...meetingPreferences(prefs), ...patch });
+  },
+  setCalendarMobileView: (view: CalendarMobileView) => {
+    const s = get() as MailState;
+    // Its own key, like calendarHidden and calendarMeetings: the phone
+    // switches views often, and a shared value would send back a stale copy
+    // of what another device changed.
+    s.setClientPref("calendarMobileView", view);
   },
   threads: {},
   threadMessages: {},
@@ -723,6 +1059,90 @@ const creator = (set: any, get: any) => ({
 
   setClientPref: action(function (this: MailState, key: string, value: any) {
     applyClientPref(this, key, value);
+  }),
+
+  // ————— calendar —————
+  // Each write mirrors its server side effect (calendar/write.ts) field for
+  // field, so the field locks it plants retire on the echo. Fields the server
+  // derives (conference_url, pending_outbound, updated_at) are left for the
+  // echo to bring. A refusal comes back through onDispatchError below.
+
+  createEvent: action(function (this: MailState, payload: CreateEventPayload) {
+    const stub = eventStub(payload, Date.now());
+    this.events[stub._id] = stub;
+    pushCalendarToast(this, payload.account_id, "Created");
+  }),
+
+  updateEvent: action(function (this: MailState, payload: EventTarget & { patch: EventPatch }) {
+    const row = eventRow(this, payload);
+    if (row && !row.deleted) applyEventPatch(row, payload.patch);
+    pushCalendarToast(this, payload.account_id, "Event");
+  }),
+
+  deleteEvent: action(function (this: MailState, payload: EventTarget) {
+    const row = eventRow(this, payload);
+    const restore = row && !row.deleted ? eventRestore(row) : undefined;
+    if (row && !row.deleted) row.deleted = true;
+    if (row && this.calendarOpenId === row._id) this.calendarOpenId = null;
+    pushCalendarToast(this, payload.account_id, "Deletion", restore);
+  }),
+
+  rsvpEvent: action(function (
+    this: MailState,
+    payload: EventTarget & { response: "accepted" | "tentative" | "declined" },
+  ) {
+    const row = eventRow(this, payload);
+    if (row && row.my_response !== payload.response) {
+      row.my_response = payload.response;
+      row.attendees = row.attendees.map((guest) =>
+        guest.self ? { ...guest, response_status: payload.response } : { ...guest },
+      );
+    }
+    pushCalendarToast(this, payload.account_id, "Reply");
+  }),
+
+  // The server clears write_error on the rows it re-queues and the echo
+  // brings that; clearing it here would plant a lock on rows it never sends.
+  // Mirrors the server: the error goes now; a create Google never received
+  // goes with it. Google's copy of an edited event arrives with the echo.
+  discardCalendarWrite: action(function (this: MailState, payload: EventTarget) {
+    const row = eventRow(this, payload);
+    if (!row?.write_error) return;
+    if (/\bPOST\b[^\n]*failed \(\d{3}\)/.test(row.write_error)) row.deleted = true;
+    delete row.write_error;
+    if (this.calendarOpenId === row._id && row.deleted) this.calendarOpenId = null;
+  }),
+
+  retryCalendarWrites: action(function (this: MailState, _payload: { account_id: string }) {
+    this.toasts = [...this.toasts, { id: toastSeq++, text: "Retrying calendar changes", kind: "info" as const, expiresAt: Date.now() + 2500 }];
+  }),
+
+  markEventWriteError: sync(function (
+    this: MailState,
+    id: string,
+    message: string | null,
+    refused: "create" | "change" = "change",
+    stub?: CalendarEvent,
+  ) {
+    if (!this.events[id] && stub && message !== null) this.events[id] = stub;
+    const row = this.events[id];
+    if (!row) return;
+    // Only a dispatch refusal writes an error from this side; Google's own
+    // errors arrive on the server row.
+    if (message === null) {
+      delete row.write_error;
+      delete row.write_refused;
+    } else {
+      row.write_error = message;
+      row.write_refused = refused;
+    }
+  }),
+
+  discardEvent: sync(function (this: MailState, id: string) {
+    const row = this.events[id];
+    if (!row || row._id !== row.client_id) return;
+    delete this.events[id];
+    if (this.calendarOpenId === id) this.calendarOpenId = null;
   }),
 
   // A correction. The named threads are the user's word (final); with
@@ -987,7 +1407,10 @@ const creator = (set: any, get: any) => ({
 
   setAuthToken: (token: string | null) => {
     platformEnv().saveToken(token);
-    set({ authToken: token, ...(get().authToken !== token ? { calendars: {}, events: {}, calendarReady: false, calendarOpenId: null, calendarSyncError: null } : {}) });
+    // Restoring the saved login at boot (none -> token) keeps the cached
+    // schedule; only signing out or switching to another login clears it.
+    const previous = get().authToken;
+    set({ authToken: token, ...(previous && previous !== token ? { calendars: {}, events: {}, calendarReady: false, calendarOpenId: null, calendarSyncError: null } : {}) });
   },
   setHydrated: () => set({ hydrated: true }),
 
@@ -1326,9 +1749,13 @@ const creator = (set: any, get: any) => ({
   setPendingKeys: (keys: string[]) => set({ pendingKeys: keys }),
 
   dismissToast: (id: number) => set((s: MailState) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
-  pushToast: (text: string, kind: Toast["kind"] = "info") =>
+  pushToast: (text: string, kind: Toast["kind"] = "info", about?: { eventId?: string }) =>
     set((s: MailState) => ({
-      toasts: [...s.toasts, { id: toastSeq++, text, kind, expiresAt: Date.now() + 3000 }],
+      toasts: [
+        ...s.toasts,
+        // A toast that leads somewhere stays long enough to be tapped.
+        { id: toastSeq++, text, kind, expiresAt: Date.now() + (about?.eventId ? 5000 : 3000), ...(about?.eventId ? { eventId: about.eventId } : {}) },
+      ],
     })),
 
   // ————— high-level mail gestures —————
@@ -1444,6 +1871,21 @@ const creator = (set: any, get: any) => ({
       undoStack: s.undoStack.slice(0, -1),
       toasts: s.toasts.filter((t: Toast) => t.kind !== "undo"),
     });
+    if (entry.event) {
+      // Restore only what is gone: an event whose deletion was refused is
+      // still there, and a create would put a second copy on the calendar.
+      const restore = entry.event;
+      const refused = (row: CalendarEvent) =>
+        !row.deleted && row.write_refused === "change" && restoresEvent(restore, row);
+      if ((Object.values(s.events) as CalendarEvent[]).some(refused)) return;
+      restoringEvent = true;
+      try {
+        get().createEvent(entry.event);
+      } finally {
+        restoringEvent = false;
+      }
+      return;
+    }
     get().applyThreadOps({ ops: entry.ops }, null);
     get().pushToast("Undone");
   },
@@ -1905,6 +2347,15 @@ export const useMailStore = local.useStore;
 /** Non-React access (event handlers, the key engine, sync wiring). */
 export const mailStore = local.useStore;
 export const useTracked = local.useTrackedStore;
+
+// A write the server refused reaches the app here. Calendar writes mark
+// their row; anything else is logged, as the engine would without a handler.
+(local.useStore.getState() as any)._setDispatchError?.(
+  (action: string, error: unknown, args?: unknown) => {
+    if (calendarWriteRefused(action, error, args)) return;
+    console.warn(`[sync] "${action}" failed`, error);
+  },
+);
 
 // Dev console access, mirroring codecast's __inboxStore. Guarded without
 // import.meta so the module parses under every bundler (Metro can't parse it).

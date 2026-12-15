@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internalAction, internalMutation, internalQuery } from "../_generated/server";
 import { internal } from "../_generated/api";
-import { Id } from "../_generated/dataModel";
+import { Doc, Id } from "../_generated/dataModel";
 import { fromAddress } from "@mail/shared/src/lib/sendAs";
 import {
   backoffMs,
@@ -288,15 +288,26 @@ export const claimNext = internalMutation({
     if (inflight) return null;
     const queued = await ctx.db.query("outbound").withIndex("by_account_kind_status", q =>
       q.eq("account_id", accountId).eq("kind", "calendar").eq("status", "queued")).order("asc").take(500);
+    const eventKey = (row: Doc<"outbound">) => row.payload.event_id ?? `${row.payload.calendar_google_id}:${row.payload.google_id ?? row.payload.client_id}`;
+    const before = (a: Doc<"outbound">, b: Doc<"outbound">) => a.created_at < b.created_at || (a.created_at === b.created_at && a._creationTime < b._creationTime);
+    // The oldest failed write per event. A later write to that event waits
+    // behind it until it is retried or superseded, except a delete: removing
+    // the event never depends on an earlier change having reached Google.
+    const failedFirst = new Map<string, Doc<"outbound">>();
+    for (const failed of await ctx.db.query("outbound").withIndex("by_account_kind_status", q =>
+      q.eq("account_id", accountId).eq("kind", "calendar").eq("status", "error")).order("asc").take(500)) {
+      if (!failedFirst.has(eventKey(failed))) failedFirst.set(eventKey(failed), failed);
+    }
     const blocked = new Set<string>();
     let row = null;
     for (const candidate of queued) {
-      const key = candidate.payload.event_id ?? `${candidate.payload.calendar_google_id}:${candidate.payload.google_id ?? candidate.payload.client_id}`;
-      const event = candidate.payload.event_id ? await ctx.db.get(candidate.payload.event_id as Id<"events">) : null;
-      if (event?.write_error || blocked.has(key) || (candidate.retry_at ?? 0) > Date.now()) {
+      const key = eventKey(candidate);
+      if (blocked.has(key) || (candidate.retry_at ?? 0) > Date.now()) {
         blocked.add(key);
         continue;
       }
+      const failed = failedFirst.get(key);
+      if (failed && candidate.payload.op !== "delete" && before(failed, candidate)) continue;
       row = candidate;
       break;
     }

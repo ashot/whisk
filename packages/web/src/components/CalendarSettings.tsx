@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { mailStore, useTracked } from "../store/mailStore";
-import { calendarPreferences } from "@mail/shared/src/lib/calendar";
+import { calendarPrefsOf } from "@mail/shared/src/lib/calendar";
 import { meetingPreferences } from "@mail/shared/src/lib/meetingAlerts";
 import {
   askNotificationPermission,
@@ -9,8 +9,11 @@ import {
 } from "../lib/notifications";
 
 export function CalendarSettings(): React.ReactElement {
-  const state = useTracked([(s) => s.clientState?.calendar]);
-  const prefs = calendarPreferences(state.clientState?.calendar);
+  const state = useTracked([
+    (s) => s.clientState?.calendar,
+    (s) => s.clientState?.calendarMeetings ?? s.clientState?.prefs?.calendarMeetings,
+  ]);
+  const prefs = calendarPrefsOf(state.clientState);
   const meetings = meetingPreferences(prefs);
   // The desktop shell answers this by asking the OS, so it is read, not
   // guessed. "prompt" is the browser state that can still be asked.
@@ -18,17 +21,10 @@ export function CalendarSettings(): React.ReactElement {
   useEffect(() => {
     void osNotifyState().then(setPermission);
   }, []);
-  const set = (patch: Partial<typeof meetings>) => {
-    const current = calendarPreferences(
-      mailStore.getState().clientState?.calendar,
-    );
-    mailStore
-      .getState()
-      .setClientPref("calendar", {
-        ...current,
-        meetings: { ...meetingPreferences(current), ...patch },
-      });
-  };
+  // The store action spreads the stored pref, so keys this screen does not
+  // know (the phone's view mode) survive the write.
+  const set = (patch: Partial<typeof meetings>) =>
+    mailStore.getState().setMeetingAlerts(patch);
   return (
     <section className="settings-section">
       <h3 className="help-group-title">Calendar</h3>

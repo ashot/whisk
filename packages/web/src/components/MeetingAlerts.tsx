@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { useTracked } from "../store/mailStore";
 import {
-  calendarPreferences,
+  calendarPrefsOf,
   meetingProvider,
-  safeCalendarUrl,
+  eventJoinUrl,
 } from "@mail/shared/src/lib/calendar";
 import {
   meetingKey,
@@ -19,6 +19,8 @@ export function MeetingAlerts(): React.ReactElement | null {
     (s) => s.events,
     (s) => s.calendars,
     (s) => s.clientState?.calendar,
+    (s) => s.clientState?.calendarHidden ?? s.clientState?.prefs?.calendarHidden,
+    (s) => s.clientState?.calendarMeetings ?? s.clientState?.prefs?.calendarMeetings,
     (s) => s.clientState?.notifications,
     (s) => s.calendarReady,
     (s) => s.calendarSyncError,
@@ -43,7 +45,7 @@ export function MeetingAlerts(): React.ReactElement | null {
   const accounts = Object.values(state.accounts)
     .filter((a) => a.provider === "demo" || a.calendar_enabled)
     .map((a) => a._id);
-  const prefs = calendarPreferences(state.clientState?.calendar);
+  const prefs = calendarPrefsOf(state.clientState);
   const notifications = normalizePrefs(state.clientState?.notifications);
   const meetings = state.calendarReady
     ? upcomingMeetings(events, calendars, accounts, prefs, now)
@@ -71,7 +73,7 @@ export function MeetingAlerts(): React.ReactElement | null {
   ]);
   const event = meetings.find((e) => !dismissed.includes(meetingKey(e)));
   if (!event || state.calendarDialogOpen || state.settingsOpen) return null;
-  const join = safeCalendarUrl(event.conference_url);
+  const join = eventJoinUrl(event);
   const minutes = Math.max(1, Math.ceil((event.start - now) / 60_000));
   return (
     <aside className="meeting-alert" aria-label="Upcoming event">

@@ -60,7 +60,10 @@ export function publicAccount(row: Doc<"accounts">) {
     // seeded calendar and nothing to grant.
     calendar_enabled: row.provider === "demo" || hasCalendarScope(row.scopes),
     calendar_synced_at: row.calendar_synced_at,
-    calendar_error: row.calendar_write_error ?? row.calendar_error,
+    // Two different troubles: the calendar not syncing from Google, and a
+    // change of ours Google refused. The client words them apart.
+    calendar_error: row.calendar_error,
+    calendar_write_error: row.calendar_write_error,
     updated_at: row.updated_at,
   };
 }

@@ -1,30 +1,21 @@
 import React, { useEffect, useRef, useState } from "react";
-import {
-  addCalendarDays,
-  calendarGuests,
-  calendarKey,
-  eventDuration,
-  localDayKey,
-  localTimeInput,
-} from "@mail/shared/src/lib/calendar";
+import { calendarKey, eventDuration } from "@mail/shared/src/lib/calendar";
 import type {
   Calendar,
   CalendarEvent,
   CalendarEventInput,
 } from "@mail/shared/src/lib/calendarTypes";
 import type { Account } from "../store/types";
-import { mailStore } from "../store/mailStore";
+import { mailStore, newEventClientId } from "../store/mailStore";
 import {
-  calendarError,
-  calendarWrite,
-  calendarWriteMessage,
-} from "../lib/calendarClient";
-import {
-  calendarEditPatch,
   calendarFormSchedule,
+  eventFormSubmission,
+  eventFormValues,
   formLength,
   moveFormStart,
-} from "../lib/calendarForm";
+  setFormAllDay,
+} from "@mail/shared/src/lib/calendarForm";
+import { unsavedEvent } from "@mail/shared/src/lib/calendarLayout";
 import {
   CalendarDialog,
   CloseIcon,
@@ -50,38 +41,16 @@ export function EventComposer({
   onClose,
   onSaved,
 }: Props): React.ReactElement {
-  const [initial] = useState(() => ({
-    title: event?.summary ?? "",
-    calendar: event
-      ? calendarKey(event.account_id, event.calendar_google_id)
-      : calendars[0]
-        ? calendarKey(calendars[0].account_id, calendars[0].google_id)
-        : "",
-    allDay: event?.all_day ?? false,
-    startDay: event?.all_day
-      ? new Date(start).toISOString().slice(0, 10)
-      : localDayKey(start),
-    endDay: event?.all_day
-      ? addCalendarDays(new Date(end).toISOString().slice(0, 10), -1)
-      : localDayKey(end),
-    startTime: localTimeInput(start),
-    endTime: localTimeInput(end),
-    guests:
-      event?.attendees
-        .filter((guest) => !guest.self && !guest.organizer)
-        .map((guest) => guest.email)
-        .join(", ") ?? "",
-    location: event?.location ?? "",
-    notes: event?.description ?? "",
-  }));
+  const [initial] = useState(() =>
+    eventFormValues(start, end, event, calendars),
+  );
   const [form, setForm] = useState(initial);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const [discard, setDiscard] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
   useCalendarConfirmationFocus(discard, titleRef);
   const busyRef = useRef(false);
-  const clientId = useRef(crypto.randomUUID());
+  const clientId = useRef(newEventClientId());
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const preview = calendarFormSchedule(form, initial, event);
   const length =
@@ -119,76 +88,38 @@ export function EventComposer({
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
   }, [dirty]);
-  const submit = async (submission: React.FormEvent) => {
+  const submit = (submission: React.FormEvent) => {
     submission.preventDefault();
     if (busyRef.current) return;
-    const calendar = calendars.find(
-      (row) => calendarKey(row.account_id, row.google_id) === form.calendar,
+    const result = eventFormSubmission(
+      form,
+      initial,
+      calendars.filter((calendar) => accounts[calendar.account_id]),
+      event,
     );
-    if (!calendar || !accounts[calendar.account_id]) {
-      setError(
-        "This calendar is no longer connected. Choose another calendar.",
-      );
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
-    const attendees = calendarGuests(form.guests);
-    const schedule = calendarFormSchedule(form, initial, event);
-    const { start, end } = schedule;
-    if (!form.title.trim()) {
-      setError("Give this event a title.");
-      return;
-    }
-    if (attendees === null) {
-      setError(
-        "Use valid email addresses, separated by commas. You can invite up to 100 guests.",
-      );
-      return;
-    }
-    if (!Number.isFinite(start) || !Number.isFinite(end)) {
-      setError(
-        "Choose a valid date and time. That local time may not exist when the clocks change.",
-      );
-      return;
-    }
-    if (end <= start) {
-      setError("The event must end after it starts.");
-      return;
-    }
-    const payload: CalendarEventInput = {
-      account_id: calendar.account_id,
-      calendar_google_id: calendar.google_id,
-      summary: form.title.trim(),
-      start,
-      end,
-      all_day: schedule.all_day,
-      location: form.location.trim(),
-      description: form.notes.trim(),
-      attendees,
-    };
     busyRef.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await calendarWrite(
-        event ? "updateEvent" : "createEvent",
-        event
-          ? {
-              account_id: event.account_id,
-              calendar_google_id: event.calendar_google_id,
-              google_id: event.google_id,
-              patch: calendarEditPatch(form, initial, payload),
-            }
-          : { ...payload, client_id: clientId.current },
-      );
-      mailStore.getState().pushToast(calendarWriteMessage(calendar.account_id));
-      onSaved?.(payload);
-      onClose();
-    } catch (failure) {
-      setError(calendarError(failure));
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
-    }
+    // Saved here at once and queued for the server: the store shows the
+    // change, says where it went, and marks the event if the server refuses.
+    const store = mailStore.getState();
+    if (event && unsavedEvent(event)) {
+      // Google refused to create it, so there is no row to update: the edit
+      // goes out as the create (calendarOpenId follows a new client id).
+      store.resendLocalEvent(event._id, result.patch);
+    } else if (event) {
+      if (Object.keys(result.patch).length)
+        store.updateEvent({
+          account_id: event.account_id,
+          calendar_google_id: event.calendar_google_id,
+          google_id: event.google_id,
+          patch: result.patch,
+        });
+    } else store.createEvent({ ...result.payload, client_id: clientId.current });
+    onSaved?.(result.payload);
+    onClose();
   };
   return (
     <CalendarDialog
@@ -217,13 +148,12 @@ export function EventComposer({
             type="button"
             className="calendar-icon-button"
             aria-label="Close event form"
-            disabled={busy}
             onClick={dismiss}
           >
             <CloseIcon />
           </button>
         </header>
-        <fieldset disabled={busy}>
+        <fieldset>
           <label className="calendar-title-label">
             <span className="calendar-sr">Event title</span>
             <input
@@ -261,7 +191,11 @@ export function EventComposer({
               <input
                 type="checkbox"
                 checked={form.allDay}
-                onChange={(e) => field("allDay", e.target.checked)}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  setForm((current) => setFormAllDay(current, on));
+                  setError("");
+                }}
               />
               All day
             </label>
@@ -339,6 +273,12 @@ export function EventComposer({
               ? "Includes the last day you choose."
               : `Times in ${Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll("_", " ")}.`}
           </p>
+          {event?.recurring_event_id && (
+            <p className="calendar-field-note">
+              Changes this occurrence only. Edit the whole series in Google
+              Calendar.
+            </p>
+          )}
           <label className="calendar-field">
             <span>
               Guests <small>optional</small>
@@ -415,9 +355,8 @@ export function EventComposer({
           <button
             className="calendar-button is-primary"
             type="submit"
-            disabled={busy}
           >
-            {busy ? "Saving…" : event ? "Save changes" : "Create event"}
+            {event ? "Save changes" : "Create event"}
             <kbd aria-hidden>⌘↵</kbd>
           </button>
         </footer>

@@ -35,6 +35,21 @@ export function Toasts(): React.ReactElement | null {
               <KeyCap spec="u" /> undo
             </button>
           )}
+          {t.eventId && t.kind !== "undo" && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                const st = useMailStore.getState();
+                st.dismissToast(t.id);
+                st.closeThread();
+                st.setView("calendar");
+                st.setCalendarState({ calendarOpenId: t.eventId! });
+              }}
+            >
+              open
+            </button>
+          )}
         </div>
       ))}
     </div>

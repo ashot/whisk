@@ -1,9 +1,9 @@
 // New mail and meetings reach the phone here. The server decides what is
 // worth a push (the same rules as the desktop); this file registers the
 // phone, shows the banner unless the thread is already on screen, fetches the
-// mail a push names as soon as it hears of it, opens that thread on a tap (or
-// joins the meeting a meeting push names), and keeps the icon badge equal to
-// the inbox the person set.
+// mail a push names as soon as it hears of it, opens that thread on a tap (or,
+// for a meeting push, opens the event and joins its call), and keeps the icon
+// badge equal to the inbox the person set.
 import { useEffect, useState } from "react";
 import { AppState, Linking, Platform } from "react-native";
 import * as Notifications from "expo-notifications";
@@ -17,9 +17,10 @@ import type { Thread } from "@mail/shared/src/store/types";
 import { convexClient } from "./convex";
 import { refreshSync } from "./auth";
 import { openThreadScreen } from "./openThread";
+import { openEventScreen } from "./openEvent";
 import { loadThreadMessages, nameThread, storedToken } from "./sync";
 
-export type MailPush = { kind?: string; thread_id?: string; thread_gmail_id?: string; account_id?: string; join?: string };
+export type MailPush = { kind?: string; thread_id?: string; thread_gmail_id?: string; account_id?: string; join?: string; event_id?: string };
 const dataOf = (n: Notifications.Notification): MailPush => (n.request.content.data ?? {}) as MailPush;
 
 /** The mail a background push names. iOS hands the task the raw APNs
@@ -180,12 +181,15 @@ export function warm(data: MailPush): Promise<void> {
 /** A tap: leave whatever was open and show the mail the push was about. */
 export function open(data: MailPush): void {
   if (!mailStore.getState().authToken) return; // signed out: the welcome screen stays
-  // A meeting push joins the meeting; with no link the app opening is enough.
+  if (router.canDismiss()) router.dismissAll();
+  // A meeting push says "Tap to join" when it has a link: the call opens,
+  // and the event waits underneath for the way back. With no link, the event
+  // is what the tap shows.
   if (data.kind === "meeting") {
+    if (data.event_id) openEventScreen(data.event_id, "outside");
     if (data.join && /^https?:\/\//i.test(data.join)) void Linking.openURL(data.join);
     return;
   }
-  if (router.canDismiss()) router.dismissAll();
   if (!data.thread_id) return; // a digest opens the inbox
   void warm(data);
   openThreadScreen(localThreadId(data)!);

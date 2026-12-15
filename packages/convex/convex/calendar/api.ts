@@ -303,6 +303,20 @@ export function toGoogleEventBody(input: Partial<EventWrite>): Record<string, un
   return body;
 }
 
+/** The body events.patch takes. Google merges a patch into the stored
+ *  event, so moving between timed and all day must clear the other form of
+ *  the time (a start holding both `date` and `dateTime` is refused with
+ *  "Invalid start time"). The same body sent twice gives the same event. */
+export function toGoogleEventPatch(input: Partial<EventWrite>): Record<string, unknown> {
+  const body = toGoogleEventBody(input);
+  if (body.start && body.end) {
+    const clear = input.all_day ? { dateTime: null, timeZone: null } : { date: null };
+    body.start = { ...(body.start as object), ...clear };
+    body.end = { ...(body.end as object), ...clear };
+  }
+  return body;
+}
+
 // ---------------------------------------------------------------------------
 // REST calls
 // ---------------------------------------------------------------------------

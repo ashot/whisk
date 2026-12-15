@@ -36,6 +36,9 @@ export type CalendarEvent = {
   status: "confirmed" | "tentative" | "cancelled";
   html_link?: string;
   conference_url?: string;
+  /** The meeting Google attached itself (a Meet link or a conferencing
+   *  add-on), as opposed to a link found in the location or notes. */
+  native_conference_url?: string;
   attendees: Array<{
     email: string;
     name?: string;
@@ -52,6 +55,12 @@ export type CalendarEvent = {
   source_calendar?: string;
   pending_outbound?: string;
   write_error?: string;
+  /** Set on this device when the server refused the write outright (no
+   *  permission, invalid change): it was rolled back, so there is nothing
+   *  to send again. Says which write: "create" when the event itself was
+   *  refused, "change" for an edit, reply or delete of it. Absent when
+   *  write_error is Google's, which can retry. */
+  write_refused?: "create" | "change";
   updated_at: number;
   deleted?: boolean;
 };
@@ -60,6 +69,8 @@ export type CalendarPreferences = {
   hiddenCalendars?: string[];
   meetings?: { enabled?: boolean; minutesBefore?: number };
 };
+
+export type CalendarMobileView = "list" | "day" | "month";
 
 export type CalendarEventInput = {
   account_id: string;

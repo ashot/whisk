@@ -5,6 +5,7 @@ import { enqueueOutbound, schedulePump } from "../lib/outbound";
 import { hasCalendarScope } from "../gmail/oauth";
 import { EventWrite, conferenceUrl } from "./api";
 import { scheduleReconcile } from "./sync";
+import { internal } from "../_generated/api";
 
 type Ctx = Pick<MutationCtx, "db" | "scheduler">;
 type ReadCtx = Pick<QueryCtx, "db">;
@@ -81,6 +82,37 @@ async function queue(ctx: Ctx, account: Doc<"accounts">, event: Doc<"events">, p
   await schedulePump(ctx, account);
 }
 
+// A new edit, reply or delete by the person supersedes their earlier writes
+// to the same event that Google refused: those rows are closed as done, so
+// the new write is not held behind them and the event no longer shows the
+// old failure. A refused create is superseded only by a delete, because an
+// edit of an event Google never received has nothing to patch.
+// The new write may not touch what the refused one changed (a title-only
+// edit after a refused time). Google's copy still puts it right: queue()
+// schedules a read-back of the event that waits until the new write lands,
+// then takes every field from Google (backend.test: "refused time, then a
+// title-only edit").
+async function supersedeFailedWrites(ctx: Ctx, account: Doc<"accounts">, event: Doc<"events">, op: "patch" | "rsvp" | "delete") {
+  const failed = await ctx.db.query("outbound").withIndex("by_account_kind_status", q =>
+    q.eq("account_id", account._id).eq("kind", "calendar").eq("status", "error")).collect();
+  let remainingForEvent = false;
+  let superseded = 0;
+  for (const row of failed) {
+    if (row.payload.event_id !== event._id) continue;
+    if (row.payload.op === "insert" && op !== "delete") {
+      remainingForEvent = true;
+      continue;
+    }
+    await ctx.db.patch(row._id, { status: "done", error: `Superseded by a later ${op}: ${row.error ?? "failed"}`.slice(0, 1000), updated_at: Date.now() });
+    superseded++;
+  }
+  if (!remainingForEvent && event.write_error) await ctx.db.patch(event._id, { write_error: undefined, updated_at: Date.now() });
+  if (!superseded) return;
+  const latest = await ctx.db.query("outbound").withIndex("by_account_kind_status", q =>
+    q.eq("account_id", account._id).eq("kind", "calendar").eq("status", "error")).order("desc").first();
+  await ctx.db.patch(account._id, { calendar_write_error: latest?.error ?? undefined, updated_at: Date.now() });
+}
+
 export async function createEvent(ctx: Ctx, { account }: { account: Doc<"accounts"> }, args: any) {
   const calendar = await calendarFor(ctx, account, args?.calendar_google_id);
   if (!writable(calendar)) throw new Error("Calendar is read-only");
@@ -122,6 +154,7 @@ export async function updateEvent(ctx: Ctx, { account }: { account: Doc<"account
   const fields = ["summary", "description", "location", "start", "end", "all_day", "attendees"] as const;
   const changes = Object.fromEntries(fields.filter(k => patch[k] !== undefined).map(k => [k, patch[k]]));
   const input = validateEvent({ ...event, attendees: [], ...changes });
+  await supersedeFailedWrites(ctx, account, event, "patch");
   const outgoing = Object.fromEntries(Object.keys(changes).map(k => [k, input[k as keyof EventWrite]]));
   if (["start", "end", "all_day"].some(k => k in changes)) Object.assign(outgoing, { start: input.start, end: input.end, all_day: input.all_day });
   await ctx.db.patch(event._id, {
@@ -137,6 +170,7 @@ export async function deleteEvent(ctx: Ctx, { account }: { account: Doc<"account
   const { calendar, event } = await target(ctx, account, args);
   if (!canEdit(event, calendar)) throw new Error("Only the organizer can delete an event in a writable calendar");
   if (event.deleted) return { deleted: true };
+  await supersedeFailedWrites(ctx, account, event, "delete");
   await ctx.db.patch(event._id, { deleted: true });
   await queue(ctx, account, event, { op: "delete", google_id: event.google_id });
   return { deleted: true };
@@ -148,6 +182,7 @@ export async function rsvpEvent(ctx: Ctx, { account }: { account: Doc<"accounts"
   if (!["accepted", "tentative", "declined"].includes(response)) throw new Error("Invalid RSVP response");
   if (!writable(calendar) || event.deleted || event.organizer?.self || !event.attendees.some(a => a.self && !a.organizer)) throw new Error("RSVP requires an invitation to you on a writable calendar");
   if (event.my_response === response) return { response };
+  await supersedeFailedWrites(ctx, account, event, "rsvp");
   await ctx.db.patch(event._id, {
     my_response: response,
     attendees: event.attendees.map(a => a.self ? { ...a, response_status: response } : a),
@@ -173,4 +208,39 @@ export async function retryCalendarWrites(ctx: Ctx, { account }: { account: Doc<
   await ctx.db.patch(account._id, { calendar_write_error: undefined, updated_at: Date.now() });
   await schedulePump(ctx, account);
   return { retried };
+}
+
+// The person gives up on their writes to one event that Google refused (a
+// 4xx sends the same refused body every time). The failed rows close as done,
+// so nothing waits behind them, and the event reads Google's copy again right
+// away. A create Google never received has no copy there, so the event goes.
+// Idempotent: a second call finds nothing failed and only re-reads Google.
+export async function discardCalendarWrite(ctx: Ctx, { account }: { account: Doc<"accounts"> }, args: any) {
+  const calendar = await calendarFor(ctx, account, args?.calendar_google_id);
+  if (typeof args?.google_id !== "string") throw new Error("google_id is required");
+  const event = await eventFor(ctx, account._id, calendar.google_id, args.google_id);
+  if (!event) return { discarded: 0 };
+  const failed = (await ctx.db.query("outbound").withIndex("by_account_kind_status", q =>
+    q.eq("account_id", account._id).eq("kind", "calendar").eq("status", "error")).collect())
+    .filter(row => row.payload.event_id === event._id);
+  for (const row of failed) {
+    await ctx.db.patch(row._id, { status: "done", error: `Discarded: ${row.error ?? "failed"}`.slice(0, 1000), updated_at: Date.now() });
+  }
+  const latest = await ctx.db.query("outbound").withIndex("by_account_kind_status", q =>
+    q.eq("account_id", account._id).eq("kind", "calendar").eq("status", "error")).order("desc").first();
+  await ctx.db.patch(account._id, { calendar_write_error: latest?.error ?? undefined, updated_at: Date.now() });
+  const neverCreated = failed.some(row => row.payload.op === "insert");
+  const dropped = new Set(failed.map(row => row._id));
+  const after = Date.now() === event.reconcile_after ? Date.now() + 1 : Date.now();
+  await ctx.db.patch(event._id, {
+    write_error: undefined,
+    pending_outbound: event.pending_outbound && dropped.has(event.pending_outbound) ? undefined : event.pending_outbound,
+    ...(neverCreated ? { deleted: true } : {}),
+    reconcile_after: neverCreated ? event.reconcile_after : after,
+    local_written_at: Math.max(Date.now(), (event.local_written_at ?? 0) + 1), updated_at: Date.now(),
+  });
+  if (!neverCreated && account.provider !== "demo") {
+    await ctx.scheduler.runAt(after, internal.calendar.sync.reconcileEvent, { eventId: event._id, after, failures: 0 });
+  }
+  return { discarded: failed.length };
 }

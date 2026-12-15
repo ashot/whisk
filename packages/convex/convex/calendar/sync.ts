@@ -277,8 +277,12 @@ export async function scheduleReconcile(ctx: Pick<MutationCtx, "db" | "scheduler
 
 const jobArgs = { eventId: v.id("events"), after: v.number() };
 
+// A queued write is progressing unless it waits behind a failed one. A
+// queued delete never waits (claimNext lets it pass), so catch-up must not
+// read Google's still-present copy and bring the event back meanwhile.
 function progressingWrite(event: Doc<"events">, pending: Doc<"outbound"> | null) {
-  return pending?.status === "inflight" || (pending?.status === "queued" && !event.write_error);
+  return pending?.status === "inflight" ||
+    (pending?.status === "queued" && (!event.write_error || pending.payload.op === "delete"));
 }
 
 export const prepareReconcile = internalMutation({

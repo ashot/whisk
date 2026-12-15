@@ -11,10 +11,18 @@ export type PlatformEnv = {
    *  health). Each host names itself at boot: Whisk, or Union Mail in its
    *  web build (packages/web/brand.config.ts). */
   productName: string;
+  /** Whether writes can reach the server right now. Only wording depends on
+   *  it (a toast says "queued" offline); writes go to the outbox either way.
+   *  Web reads navigator.onLine; native reports its socket. */
+  isOnline: () => boolean;
 };
 
 let env: PlatformEnv = {
   productName: "Whisk",
+  isOnline: () =>
+    typeof navigator === "undefined" || typeof navigator.onLine !== "boolean"
+      ? true
+      : navigator.onLine,
   saveToken: (token) => {
     try {
       if (token) localStorage.setItem("mail:token", token);

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import type { FunctionReturnType } from "convex/server";
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -15,11 +15,21 @@ import { sendTestPush } from "../lib/push";
 import { normalizePrefs } from "@mail/shared/src/lib/notifications";
 import { allAccounts } from "../lib/account";
 import { fonts } from "../lib/theme";
-import { useTheme } from "../lib/useTheme";
+import { followsSystemAppearance, useTheme, useThemePreference, type ThemePreference } from "../lib/useTheme";
 import { Avatar } from "../components/Avatar";
+import { CalendarSettings } from "../components/CalendarSettings";
+import { RowSwitch } from "../components/RowSwitch";
 import { accountHealth } from "@mail/shared/src/lib/accountHealth";
 import type { Account } from "@mail/shared/src/store/types";
 import type { Theme } from "../lib/theme";
+
+// System is offered only on a binary that can follow the phone; older
+// binaries are locked to light until the next app release.
+const THEME_CHOICES: [ThemePreference, string][] = [
+  ...(followsSystemAppearance ? [["system", "System"] as [ThemePreference, string]] : []),
+  ["light", "Light"],
+  ["dark", "Dark"],
+];
 
 // One connected mailbox: who it is, whether it is actually syncing, and the
 // fixes — the same reading and remedies as the web settings page.
@@ -155,6 +165,7 @@ function ConnectedApps({ t }: { t: Theme }): React.ReactElement | null {
 
 export default function SettingsScreen(): React.ReactElement {
   const { t, mode } = useTheme();
+  const themeChoice = useThemePreference();
   const s = (mailStore as any)((x: any) => x) as any;
   const accounts = allAccounts(s);
   const [connecting, setConnecting] = useState(false);
@@ -195,24 +206,21 @@ export default function SettingsScreen(): React.ReactElement {
 
         <ConnectedApps t={t} />
 
+        <CalendarSettings t={t} accounts={accounts} />
+
         <Text style={[styles.section, { color: t.inkFaint }]}>NOTIFICATIONS</Text>
         <Pressable
           onPress={() => {
             const cur = normalizePrefs(s.clientState?.notifications);
             st().setClientPref("notifications", { ...cur, enabled: !cur.enabled });
           }}
+          accessibilityRole="switch"
+          accessibilityLabel="New mail alerts"
+          accessibilityState={{ checked: normalizePrefs(s.clientState?.notifications).enabled }}
           style={[styles.prefRow, { backgroundColor: t.bgRaised, borderColor: t.rule }]}
         >
           <Text style={[styles.prefLabel, { color: t.ink }]}>New mail alerts</Text>
-          <Switch
-            value={normalizePrefs(s.clientState?.notifications).enabled}
-            onValueChange={(on) => {
-              const cur = normalizePrefs(s.clientState?.notifications);
-              st().setClientPref("notifications", { ...cur, enabled: on });
-            }}
-            trackColor={{ true: t.accent, false: t.ruleStrong }}
-            thumbColor={t.bgRaised}
-          />
+          <RowSwitch value={normalizePrefs(s.clientState?.notifications).enabled} t={t} />
         </Pressable>
         <Pressable
           onPress={() => {
@@ -235,20 +243,33 @@ export default function SettingsScreen(): React.ReactElement {
         </Pressable>
 
         <Text style={[styles.section, { color: t.inkFaint }]}>APPEARANCE</Text>
-        {/* The whole row toggles — a Switch alone is a small target inside a
-            modal sheet, and the label is where the finger goes. */}
-        <Pressable
-          onPress={() => st().setClientPref("theme", mode === "dark" ? "light" : "dark")}
-          style={[styles.prefRow, { backgroundColor: t.bgRaised, borderColor: t.rule }]}
-        >
-          <Text style={[styles.prefLabel, { color: t.ink }]}>Dark theme</Text>
-          <Switch
-            value={mode === "dark"}
-            onValueChange={(on) => st().setClientPref("theme", on ? "dark" : "light")}
-            trackColor={{ true: t.accent, false: t.ruleStrong }}
-            thumbColor={t.bgRaised}
-          />
-        </Pressable>
+        {/* Plain segments, each a full-height target: a tap that ends a
+            scroll still lands, and System follows the phone's own setting. */}
+        <View style={[styles.prefRow, { backgroundColor: t.bgRaised, borderColor: t.rule }]}>
+          <Text style={[styles.prefLabel, { color: t.ink }]}>Theme</Text>
+          <View
+            accessibilityRole="radiogroup"
+            style={[styles.segments, { backgroundColor: t.bgSunken, borderColor: t.rule }]}
+          >
+            {THEME_CHOICES.map(([value, label]) => {
+              const selected = themeChoice === value;
+              return (
+                <Pressable
+                  key={value}
+                  onPress={() => {
+                    if (!selected) st().setClientPref("theme", value);
+                  }}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${label} theme`}
+                  style={[styles.segment, selected && { backgroundColor: t.bgRaised, borderColor: t.ruleStrong }]}
+                >
+                  <Text style={[styles.segmentText, { color: selected ? t.ink : t.inkMuted }]}>{label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
 
         <Text style={[styles.section, { color: t.inkFaint }]}>ABOUT</Text>
         <View style={[styles.prefRow, { backgroundColor: t.bgRaised, borderColor: t.rule }]}>
@@ -334,6 +355,18 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   prefLabel: { fontFamily: fonts.ui, fontSize: 14.5 },
+  segments: { flexDirection: "row", borderWidth: 1, borderRadius: 9, padding: 2, gap: 2 },
+  segment: {
+    minWidth: 62,
+    minHeight: 32,
+    paddingHorizontal: 10,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: "transparent",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  segmentText: { fontFamily: fonts.uiMedium, fontSize: 13 },
   prefValue: { fontFamily: fonts.mono, fontSize: 11.5 },
   signOut: {
     marginTop: 22,

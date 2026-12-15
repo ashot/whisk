@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Stack } from "expo-router";
-import { StatusBar } from "expo-status-bar";
+import { StatusBar, setStatusBarStyle } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useFonts } from "expo-font";
@@ -18,13 +18,26 @@ import { FragmentMono_400Regular } from "@expo-google-fonts/fragment-mono";
 import { mailStore } from "@mail/shared/src/store/mailStore";
 import { useMailSync } from "../lib/sync";
 import { usePushNotifications } from "../lib/push";
-import { useTheme } from "../lib/useTheme";
+import { useNativeAppearance, useTheme } from "../lib/useTheme";
 import { Toasts } from "../components/Toasts";
+import { routeErrorBoundary } from "../components/RouteError";
 
 void SplashScreen.preventAutoHideAsync();
 
+// A deep link (tersemail://event/<id>, tersemail://calendar) opens over the
+// inbox, so back always has somewhere to go.
+export const unstable_settings = { initialRouteName: "index" };
+
+// A render bug on a screen without its own boundary still leaves a way out
+// instead of a blank app.
+export const ErrorBoundary = routeErrorBoundary("Something went wrong", {
+  back: false,
+  body: "Whisk hit a problem drawing this screen. Your mail and changes are saved on this phone.",
+});
+
 export default function RootLayout(): React.ReactElement | null {
   const { t, mode } = useTheme();
+  useNativeAppearance();
   useMailSync();
   usePushNotifications();
 
@@ -56,11 +69,22 @@ export default function RootLayout(): React.ReactElement | null {
     if (fontsLoaded && (decided || timedOut)) void SplashScreen.hideAsync();
   }, [fontsLoaded, decided, timedOut]);
 
+  // The status bar keeps the style the previous JS context gave it across a
+  // reload (an over-the-air update applies with one), and the first render
+  // here can run on the phone's appearance before the stored theme loads.
+  // Set it again whenever the mode settles, so a Light theme never keeps
+  // white icons from before.
+  const hydrated = (mailStore as any)((s: any) => !!s.hydrated) as boolean;
+  const barStyle = mode === "dark" ? "light" : "dark";
+  useEffect(() => {
+    setStatusBarStyle(barStyle, false);
+  }, [barStyle, hydrated, fontsLoaded]);
+
   if (!fontsLoaded) return null;
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: t.bg }}>
-      <StatusBar style={mode === "dark" ? "light" : "dark"} />
+      <StatusBar key={barStyle} style={barStyle} />
       <Stack
         screenOptions={{
           headerShown: false,
@@ -75,6 +99,12 @@ export default function RootLayout(): React.ReactElement | null {
         />
         <Stack.Screen
           name="settings"
+          options={{ presentation: "modal", gestureEnabled: true }}
+        />
+        <Stack.Screen name="calendar" />
+        <Stack.Screen name="event/[id]" />
+        <Stack.Screen
+          name="event/edit"
           options={{ presentation: "modal", gestureEnabled: true }}
         />
       </Stack>

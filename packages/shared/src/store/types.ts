@@ -20,7 +20,10 @@ export type Account = {
   send_as?: SendAs[];
   calendar_enabled?: boolean;
   calendar_synced_at?: number;
+  /** The calendar can't sync from Google. */
   calendar_error?: string;
+  /** A calendar change Google refused; sync itself still works. */
+  calendar_write_error?: string;
   last_synced_at?: number;
   /** A topic clustering pass is booked or running. */
   clustering?: boolean;

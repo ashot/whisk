@@ -10,7 +10,7 @@ import { drainDeltaPages } from "@mail/shared/src/store/deltaPages";
 import { makeFunctionReference } from "convex/server";
 import { serverAiClient, setAiClient } from "@mail/shared/src/store/aiBridge";
 import { mailStore, useTracked } from "../store/mailStore";
-import { MAIL_PLATFORM_CONFIG } from "../store/registry";
+import { MAIL_PLATFORM_CONFIG, mailPersistenceHooks } from "../store/registry";
 import { setRemoteSearch } from "../store/searchBridge";
 import { setHeadersFetcher } from "@mail/shared/src/store/headersBridge";
 import type { Attachment } from "../store/types";
@@ -264,7 +264,7 @@ export function ConvexSync(): null {
       persistenceStarted = true;
       // Cast: zustand v5 types setState's `replace` param narrowly; the
       // persistence layer only ever calls the partial form.
-      const persistence = createPersistence(MAIL_PLATFORM_CONFIG, mailStore as never);
+      const persistence = createPersistence(MAIL_PLATFORM_CONFIG, mailStore as never, mailPersistenceHooks(mailStore as never));
       persistenceRef = persistence;
       // Thread messages persist through the cache's detail rows, so a thread
       // read before opens from disk.

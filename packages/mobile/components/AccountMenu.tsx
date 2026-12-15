@@ -71,7 +71,12 @@ export function AccountButton({
 
   return (
     <>
-      <Pressable hitSlop={8} onPress={() => setOpen(true)}>
+      <Pressable
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel="Accounts and settings"
+        onPress={() => setOpen(true)}
+      >
         {scoped ? (
           <AcctDot account={scoped} mode={mode} />
         ) : accounts.length > 1 ? (
@@ -86,8 +91,9 @@ export function AccountButton({
       </Pressable>
 
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
+        <Pressable style={styles.backdrop} accessible={false} onPress={() => setOpen(false)}>
           <Pressable
+            accessible={false}
             style={[
               styles.card,
               { backgroundColor: t.bgRaised, borderColor: t.rule, shadowColor: "#000" },
@@ -161,6 +167,25 @@ export function AccountButton({
               <Text style={[styles.rowText, { color: t.inkMuted }]}>Add account</Text>
             </Pressable>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open calendar"
+              onPress={() => {
+                setOpen(false);
+                router.push("/calendar");
+              }}
+              style={({ pressed }) => [
+                styles.row,
+                { backgroundColor: pressed ? t.bgHover : "transparent" },
+              ]}
+            >
+              <View style={styles.gear}>
+                <Ionicons name="calendar-clear-outline" size={16} color={t.inkMuted} />
+              </View>
+              <Text style={[styles.rowText, { color: t.inkMuted }]}>Calendar</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Settings"
               onPress={() => {
                 setOpen(false);
                 router.push("/settings");

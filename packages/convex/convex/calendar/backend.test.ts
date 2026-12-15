@@ -443,7 +443,9 @@ describe("calendar final regressions", () => {
     expect(outbound).toMatchObject({ status: "error", attempts: 5 });
     expect((await event(f.t, made.event_id)).pending_outbound).toBeUndefined();
     const publicState = await f.t.query(api.sync.getAccount, { token: f.token });
-    expect(publicState.account.calendar_error).toContain("503");
+    // A refused write is its own field: the calendar still syncs.
+    expect(publicState.account.calendar_write_error).toContain("503");
+    expect(publicState.account.calendar_error).toBeUndefined();
     expect(publicState.account.sync_status).toBe("idle");
     await f.t.action(internal.gmail.pump.pump, { accountId: f.accountId });
     expect(calls).toBe(5);
@@ -721,4 +723,128 @@ describe("calendar review regressions", () => {
     expect((await event(f.t, made.event_id)).write_error).toBe("Insert denied");
   });
 
+});
+
+describe("calendar writes after a refused write", () => {
+  const claim = (f: Awaited<ReturnType<typeof fixture>>) => f.t.mutation(internal.gmail.pump.claimNext, { accountId: f.accountId });
+  async function delivered() {
+    const f = await fixture("gmail");
+    const made = await create(f);
+    const insert = (await claim(f))!;
+    await f.t.mutation(internal.gmail.pump.finish, { outboundId: insert._id, status: "done", attempt: 1 });
+    return { ...f, made };
+  }
+  async function refusedEdit(f: Awaited<ReturnType<typeof delivered>>) {
+    await dispatch(f, "updateEvent", { google_id: f.made.google_id, patch: { summary: "Refused" } });
+    const patch = (await claim(f))!;
+    expect(patch.payload.op).toBe("patch");
+    await f.t.mutation(internal.gmail.pump.finish, { outboundId: patch._id, status: "error", attempt: 1, error: "Google Calendar failed (400): Invalid start time" });
+    expect((await event(f.t, f.made.event_id)).write_error).toContain("Invalid start time");
+    expect((await f.t.run(ctx => ctx.db.get(f.accountId)))!.calendar_write_error).toContain("Invalid start time");
+    return patch;
+  }
+  async function catchUpReads(f: Awaited<ReturnType<typeof delivered>>) {
+    let reads = 0;
+    globalThis.fetch = (async () => { reads++; return Response.json(googleEvent(f.made.google_id, "Still on Google")); }) as typeof fetch;
+    const local = await event(f.t, f.made.event_id);
+    expect(local.reconcile_after).toBeDefined();
+    await f.t.action(internal.calendar.sync.reconcileEvent, { eventId: f.made.event_id, after: local.reconcile_after! });
+    return reads;
+  }
+
+  test("refused patch, then delete: the delete supersedes it, runs, and catch-up cannot resurrect the event", async () => {
+    const f = await delivered();
+    const refused = await refusedEdit(f);
+    expect(await dispatch(f, "deleteEvent", { google_id: f.made.google_id })).toEqual({ deleted: true });
+    expect((await f.t.run(ctx => ctx.db.get(refused._id)))!.status).toBe("done");
+    expect((await event(f.t, f.made.event_id)).deleted).toBe(true);
+    expect((await event(f.t, f.made.event_id)).write_error).toBeUndefined();
+    expect((await f.t.run(ctx => ctx.db.get(f.accountId)))!.calendar_write_error).toBeUndefined();
+    expect(await catchUpReads(f)).toBe(0);
+    expect((await event(f.t, f.made.event_id)).deleted).toBe(true);
+    const next = (await claim(f))!;
+    expect(next.payload.op).toBe("delete");
+    // A replayed delete from the outbox stays a no-op.
+    expect(await dispatch(f, "deleteEvent", { google_id: f.made.google_id })).toEqual({ deleted: true });
+    expect((await queueRows(f.t)).filter(r => r.payload.op === "delete")).toHaveLength(1);
+  });
+
+  test("a delete queued before an edit is refused still runs and stays deleted", async () => {
+    const f = await delivered();
+    await dispatch(f, "updateEvent", { google_id: f.made.google_id, patch: { summary: "Refused" } });
+    await dispatch(f, "deleteEvent", { google_id: f.made.google_id });
+    const patch = (await claim(f))!;
+    await f.t.mutation(internal.gmail.pump.finish, { outboundId: patch._id, status: "error", attempt: 1, error: "Google Calendar failed (400)" });
+    expect(await catchUpReads(f)).toBe(0);
+    expect((await event(f.t, f.made.event_id)).deleted).toBe(true);
+    expect((await claim(f))!.payload.op).toBe("delete");
+  });
+
+  test("refused patch, then a new edit: the new edit supersedes it and is sent", async () => {
+    const f = await delivered();
+    const refused = await refusedEdit(f);
+    await dispatch(f, "updateEvent", { google_id: f.made.google_id, patch: { summary: "Fixed" } });
+    expect((await f.t.run(ctx => ctx.db.get(refused._id)))!.status).toBe("done");
+    expect((await event(f.t, f.made.event_id)).summary).toBe("Fixed");
+    expect((await event(f.t, f.made.event_id)).write_error).toBeUndefined();
+    expect((await f.t.run(ctx => ctx.db.get(f.accountId)))!.calendar_write_error).toBeUndefined();
+    const next = (await claim(f))!;
+    expect(next.payload).toMatchObject({ op: "patch", patch: { summary: "Fixed" } });
+  });
+
+  test("refused time, then a title-only edit: catch-up puts Google's time back", async () => {
+    const f = await delivered();
+    const before = await event(f.t, f.made.event_id);
+    await dispatch(f, "updateEvent", { google_id: f.made.google_id, patch: { start: before.start + 86400000, end: before.end + 86400000 } });
+    const refused = (await claim(f))!;
+    await f.t.mutation(internal.gmail.pump.finish, { outboundId: refused._id, status: "error", attempt: 1, error: "Calendar PATCH /calendar/v3/calendars/x/events/y failed (400): Invalid start time." });
+    // The title-only edit closes the refused patch; it sends only the title.
+    await dispatch(f, "updateEvent", { google_id: f.made.google_id, patch: { summary: "Renamed" } });
+    expect((await f.t.run(ctx => ctx.db.get(refused._id)))!.status).toBe("done");
+    const next = (await claim(f))!;
+    expect(next.payload.patch).toEqual({ summary: "Renamed" });
+    await f.t.mutation(internal.gmail.pump.finish, { outboundId: next._id, status: "done", attempt: 1 });
+    // Until Google's copy is read back the row still shows the refused time.
+    const local = await event(f.t, f.made.event_id);
+    expect(local.start).toBe(before.start + 86400000);
+    expect(local.reconcile_after).toBeDefined();
+    let reads = 0;
+    globalThis.fetch = (async () => {
+      reads++;
+      return Response.json({ ...googleEvent(f.made.google_id, "Renamed"), start: { dateTime: new Date(before.start).toISOString() }, end: { dateTime: new Date(before.end).toISOString() } });
+    }) as typeof fetch;
+    await f.t.action(internal.calendar.sync.reconcileEvent, { eventId: f.made.event_id, after: local.reconcile_after! });
+    expect(reads).toBe(1);
+    expect(await event(f.t, f.made.event_id)).toMatchObject({ summary: "Renamed", start: before.start, end: before.end });
+    expect((await event(f.t, f.made.event_id)).write_error).toBeUndefined();
+  });
+
+  test("another event's failure stays on the account when one event's is superseded", async () => {
+    const f = await delivered();
+    const other = await create(f, { summary: "Other" });
+    const otherInsert = (await claim(f))!;
+    await f.t.mutation(internal.gmail.pump.finish, { outboundId: otherInsert._id, status: "error", attempt: 1, error: "Other refused" });
+    await refusedEdit(f);
+    await dispatch(f, "updateEvent", { google_id: f.made.google_id, patch: { summary: "Fixed" } });
+    expect((await f.t.run(ctx => ctx.db.get(f.accountId)))!.calendar_write_error).toBe("Other refused");
+    expect((await event(f.t, other.event_id)).write_error).toBe("Other refused");
+  });
+
+  test("a refused create holds later edits but a delete supersedes it", async () => {
+    const f = await fixture("gmail");
+    const made = await create(f);
+    const insert = (await claim(f))!;
+    await f.t.mutation(internal.gmail.pump.finish, { outboundId: insert._id, status: "error", attempt: 1, error: "Bad calendar" });
+    await dispatch(f, "updateEvent", { google_id: made.google_id, patch: { summary: "Edited" } });
+    expect(await claim(f)).toBeNull();
+    expect(await event(f.t, made.event_id)).toMatchObject({ write_error: "Bad calendar" });
+    await dispatch(f, "deleteEvent", { google_id: made.google_id });
+    expect((await f.t.run(ctx => ctx.db.get(insert._id)))!.status).toBe("done");
+    expect((await event(f.t, made.event_id)).write_error).toBeUndefined();
+    // The held edit drains first and is a no-op on a deleted row; the delete follows.
+    const held = (await claim(f))!;
+    expect(held.payload.op).toBe("patch");
+    await f.t.mutation(internal.gmail.pump.finish, { outboundId: held._id, status: "done", attempt: 1 });
+    expect((await claim(f))!.payload.op).toBe("delete");
+  });
 });

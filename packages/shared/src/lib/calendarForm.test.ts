@@ -1,14 +1,18 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
   calendarEditPatch,
+  eventFormSubmission,
+  eventFormValues,
+  formLength,
   calendarFormSchedule,
   moveFormStart,
+  setFormAllDay,
   type CalendarFormValues,
 } from "./calendarForm";
 import type {
   CalendarEvent,
   CalendarEventInput,
-} from "@mail/shared/src/lib/calendarTypes";
+} from "./calendarTypes";
 
 const zone = process.env.TZ;
 beforeAll(() => {
@@ -128,4 +132,89 @@ test("moving the start keeps the event's length", () => {
   // Mid-typing the start is blank; the remembered length still applies.
   const typing = { ...timed, startTime: "" };
   expect(moveFormStart(typing, { startDay: timed.startDay, startTime: "17:15" }, 30 * 60_000).endTime).toBe("17:45");
+});
+
+test("eventFormValues opens an event as the form shows it", () => {
+  const allDay = {
+    ...event,
+    all_day: true,
+    start: Date.UTC(2026, 10, 2),
+    end: Date.UTC(2026, 10, 4),
+    attendees: [
+      { email: "me@x.com", self: true },
+      { email: "ann@x.com" },
+    ],
+  };
+  const values = eventFormValues(allDay.start, allDay.end, allDay);
+  expect(values).toMatchObject({
+    calendar: "a:work",
+    allDay: true,
+    startDay: "2026-11-02",
+    endDay: "2026-11-03",
+    guests: "ann@x.com",
+  });
+  const blank = eventFormValues(event.start, event.end, undefined, [
+    { account_id: "b", google_id: "home" },
+  ]);
+  expect(blank).toMatchObject({ title: "", calendar: "b:home", startTime: "01:30" });
+});
+
+test("turning All day off on an all-day event gives an hour from 9 on its first day", () => {
+  const allDay = {
+    ...event,
+    all_day: true,
+    start: Date.UTC(2026, 11, 22),
+    end: Date.UTC(2026, 11, 24),
+  };
+  const values = eventFormValues(allDay.start, allDay.end, allDay);
+  const timed = setFormAllDay(values, false);
+  expect(timed).toMatchObject({
+    allDay: false,
+    startDay: "2026-12-22",
+    startTime: "09:00",
+    endDay: "2026-12-22",
+    endTime: "10:00",
+  });
+  expect(formLength(timed)).toBe(60 * 60_000);
+  // A timed event switched to all day and back keeps its own length.
+  const half = { ...form, startTime: "14:00", endTime: "14:30" };
+  const back = setFormAllDay(setFormAllDay(half, true), false);
+  expect(back).toMatchObject({ startTime: "14:00", endTime: "14:30", endDay: half.startDay });
+  // Times that cross midnight fall back to an hour.
+  const late = { ...form, allDay: true, startTime: "23:30", endTime: "00:30" };
+  expect(setFormAllDay(late, false)).toMatchObject({ endDay: "2026-11-02", endTime: "00:30" });
+});
+
+test("eventFormSubmission validates and builds the create payload and edit patch", () => {
+  const calendars = [{ account_id: "a", google_id: "work" }];
+  const initial = eventFormValues(event.start, event.end, event, calendars);
+  expect(eventFormSubmission({ ...initial, title: " " }, initial, calendars, event)).toEqual({
+    ok: false,
+    error: "Give this event a title.",
+  });
+  expect(eventFormSubmission({ ...initial, guests: "nope" }, initial, calendars, event).ok).toBe(false);
+  expect(eventFormSubmission({ ...initial, calendar: "z:gone" }, initial, calendars, event).ok).toBe(false);
+  const late = { ...initial, endTime: "01:00" };
+  expect(eventFormSubmission(late, initial, calendars, event)).toEqual({
+    ok: false,
+    error: "The event must end after it starts.",
+  });
+  const renamed = eventFormSubmission({ ...initial, title: " Renamed " }, initial, calendars, event);
+  expect(renamed.ok && renamed.patch).toEqual({ summary: "Renamed" });
+  expect(renamed.ok && renamed.payload).toEqual(payload);
+});
+
+test("a zero-length event saves after an edit that leaves its times alone", () => {
+  const calendars = [{ account_id: "a", google_id: "work" }];
+  const deadline = { ...event, end: event.start };
+  const initial = eventFormValues(deadline.start, deadline.end, deadline, calendars);
+  const renamed = eventFormSubmission({ ...initial, title: "Due" }, initial, calendars, deadline);
+  expect(renamed.ok && renamed.patch).toEqual({ summary: "Due" });
+  expect(renamed.ok && renamed.payload).toMatchObject({ start: deadline.start, end: deadline.start });
+  // A zero length the person set by hand is still refused.
+  const zeroed = { ...initial, startTime: "03:00", endTime: "03:00" };
+  expect(eventFormSubmission(zeroed, initial, calendars, deadline)).toEqual({
+    ok: false,
+    error: "The event must end after it starts.",
+  });
 });

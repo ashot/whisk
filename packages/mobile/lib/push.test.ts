@@ -128,13 +128,21 @@ test("a push received with no app mounted boots the store, fetches the mail into
   expect(await task!({ data: { notification: null, data: { body: { kind: "mail-digest" } } }, error: null })).toBe(1);
 });
 
-test("a tap on a meeting push joins the meeting and leaves the screen alone", () => {
+test("a tap on a meeting push joins the call and opens the event underneath", () => {
   openedUrls.length = 0;
-  open({ kind: "meeting", join: "https://meet.google.com/abc-defg-hij" });
+  pushed.length = 0;
+  dismissed = 0;
+  open({ kind: "meeting", event_id: "ev1", join: "https://meet.google.com/abc-defg-hij" });
   expect(openedUrls).toEqual(["https://meet.google.com/abc-defg-hij"]);
-  expect(dismissed).toBe(0);
+  expect(pushed).toEqual(["ev1"]);
+  expect(mailStore.getState().calendarOpenId).toBe("ev1");
+  expect(dismissed).toBe(1);
   // Only web links are followed.
-  open({ kind: "meeting", join: "javascript:alert(1)" });
+  open({ kind: "meeting", event_id: "ev1", join: "javascript:alert(1)" });
+  expect(openedUrls).toHaveLength(1);
+  // With no link the event is the whole answer.
+  open({ kind: "meeting", event_id: "ev2" });
+  expect(pushed).toEqual(["ev1", "ev1", "ev2"]);
   expect(openedUrls).toHaveLength(1);
 });
 

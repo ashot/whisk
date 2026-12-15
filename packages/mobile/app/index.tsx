@@ -27,6 +27,9 @@ import { useTheme } from "../lib/useTheme";
 import { AccountButton } from "../components/AccountMenu";
 import { ThreadRow } from "../components/ThreadRow";
 import { Welcome } from "../components/Welcome";
+import { NextMeetingBar } from "../components/NextMeetingBar";
+import { useToastInset } from "../components/Toasts";
+import { openCalendarScreen } from "../lib/openEvent";
 
 // The inbox lists (Important, the person's views, Other) lead, then All
 // Mail right beside them so the whole mailbox is one tap from the inbox and
@@ -89,6 +92,9 @@ function DraftRow({
 
 export default function InboxScreen(): React.ReactElement {
   const { t, mode } = useTheme();
+  // Raise toasts off the bottom edge so they stay clear of the compose
+  // button floating in the bottom right corner.
+  useToastInset(102);
   const s = (mailStore as any)((x: any) => x) as any;
   const now = useCoarseNow(30_000);
   const [refreshing, setRefreshing] = useState(false);
@@ -162,8 +168,24 @@ export default function InboxScreen(): React.ReactElement {
           )}
         </Text>
         <View style={styles.headerActions}>
-          <Pressable hitSlop={8} onPress={() => router.push("/search")}>
+          <Pressable
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Search"
+            onPress={() => router.push("/search")}
+          >
             <Ionicons name="search" size={21} color={t.inkMuted} />
+          </Pressable>
+          <Pressable
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Calendar"
+            onPress={() => openCalendarScreen()}
+          >
+            <View>
+              <Ionicons name="calendar-clear-outline" size={22} color={t.inkMuted} />
+              <Text style={[styles.calDate, { color: t.inkMuted }]}>{new Date(now).getDate()}</Text>
+            </View>
           </Pressable>
           <AccountButton accounts={accounts} scope={s.accountScope} t={t} mode={mode} />
         </View>
@@ -201,6 +223,8 @@ export default function InboxScreen(): React.ReactElement {
           })}
         </ScrollView>
       </View>
+
+      {isInboxList(view) && <NextMeetingBar />}
 
       {view === "drafts" ? (
         drafts.length === 0 ? (
@@ -263,6 +287,8 @@ export default function InboxScreen(): React.ReactElement {
       )}
 
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Compose"
         onPress={() => {
           st().startCompose("new");
           router.push("/compose");
@@ -306,6 +332,15 @@ const styles = StyleSheet.create({
   },
   brand: { fontFamily: fonts.uiSemiBold, fontSize: 24, letterSpacing: 0.1 },
   unread: { fontFamily: fonts.mono, fontSize: 13 },
+  calDate: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 7.5,
+    textAlign: "center",
+    fontFamily: fonts.uiSemiBold,
+    fontSize: 9,
+  },
   headerActions: { flexDirection: "row", gap: 18, alignItems: "center" },
   chipsRow: { borderBottomWidth: StyleSheet.hairlineWidth },
   chips: { paddingHorizontal: 14, paddingBottom: 10, gap: 7 },

@@ -1,5 +1,5 @@
 import type { CalendarEvent } from "@mail/shared/src/lib/calendarTypes";
-import { calendarKey, safeCalendarUrl } from "@mail/shared/src/lib/calendar";
+import { calendarKey, eventJoinUrl } from "@mail/shared/src/lib/calendar";
 import {
   meetingContent,
   meetingKey,
@@ -71,7 +71,7 @@ function panelPayload(event: CalendarEvent, stage: MeetingStage, now: number): M
     title,
     start: event.start,
     end: event.end,
-    join: safeCalendarUrl(event.conference_url),
+    join: eventJoinUrl(event),
     where: full ? event.location?.trim() || calendar?.summary || null : null,
     color: calendar?.color ?? null,
     sound: prefs.sound,

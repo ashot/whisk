@@ -75,4 +75,23 @@ describe("meeting pushes", () => {
     const [batch] = await t.mutation(internal.meetingPush.claimDue, {});
     expect(batch.messages[0].body).toBe("Starts in 14 minutes · Tap to join");
   });
+
+  test("the meeting alert pref of its own wins over the older shared calendar pref", async () => {
+    const off = await personWithMeeting(4 * 60_000);
+    await off.run(async (ctx) => {
+      const state = (await ctx.db.query("client_state").first())!;
+      await ctx.db.patch(state._id, {
+        calendar: { meetings: { enabled: true } },
+        prefs: { ...(state.prefs ?? {}), calendarMeetings: { enabled: false } },
+      });
+    });
+    expect(await off.mutation(internal.meetingPush.claimDue, {})).toEqual([]);
+    const later = await personWithMeeting(14 * 60_000);
+    await later.run(async (ctx) => {
+      const state = (await ctx.db.query("client_state").first())!;
+      await ctx.db.patch(state._id, { prefs: { ...(state.prefs ?? {}), calendarMeetings: { minutesBefore: 15 } } });
+    });
+    const [batch] = await later.mutation(internal.meetingPush.claimDue, {});
+    expect(batch.messages[0].body).toBe("Starts in 14 minutes · Tap to join");
+  });
 });

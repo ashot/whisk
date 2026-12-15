@@ -4,10 +4,11 @@ import * as Crypto from "expo-crypto";
 import { api } from "@mail/convex/convex/_generated/api";
 import { createKVCache, createPersistence, deriveRegistryMaps } from "@mail/platform";
 import { drainDeltaPages } from "@mail/shared/src/store/deltaPages";
+import { subscribeCalendar } from "@mail/shared/src/store/calendarSync";
 import { mailStore } from "@mail/shared/src/store/mailStore";
 import { L, type Thread } from "@mail/shared/src/store/types";
 import { bindDetailCache, type DetailCacheBinding } from "@mail/shared/src/store/detailCache";
-import { MAIL_PLATFORM_CONFIG } from "@mail/shared/src/store/registry";
+import { MAIL_PLATFORM_CONFIG, mailPersistenceHooks } from "@mail/shared/src/store/registry";
 import { setRemoteSearch, type RemoteSearchPage } from "@mail/shared/src/store/searchBridge";
 import { setHeadersFetcher } from "@mail/shared/src/store/headersBridge";
 import { serverAiClient, setAiClient } from "@mail/shared/src/store/aiBridge";
@@ -36,6 +37,14 @@ setPlatformEnv({
   },
   uuid: () => Crypto.randomUUID(),
   productName: "Whisk",
+  // React Native has no navigator.onLine; the live socket is the answer.
+  isOnline: () => {
+    try {
+      return convexClient().connectionState().isWebSocketConnected;
+    } catch {
+      return true;
+    }
+  },
 });
 
 /** The stored login, readable before the cache has hydrated, so work that
@@ -131,7 +140,7 @@ export function boot(): void {
   const persistence = createPersistence(
     MAIL_PLATFORM_CONFIG,
     mailStore as never,
-    undefined,
+    mailPersistenceHooks(mailStore as never),
     maps,
     kvCache,
   );
@@ -208,6 +217,8 @@ export function useMailSync(): void {
         if (typeof st.syncTable !== "function") return;
         if ("accounts" in st) {
           st.syncTable("accounts", payload.accounts ?? [payload.account]);
+          // A disconnected account's calendars and events leave with it.
+          st.pruneCalendarAccounts?.((payload.accounts ?? [payload.account]).map((a: { _id: string }) => a._id));
         } else {
           st.syncTable("account", payload.account);
         }
@@ -247,8 +258,19 @@ export function useMailSync(): void {
       }
     });
 
+    // Calendars and events, the same subscription the web runs. The cached
+    // schedule renders from the store until (and without) this.
+    const stopCalendar = subscribeCalendar({
+      calendars: (update, failed) =>
+        c.onUpdate(api.calendar.read.listCalendars, { token }, update, failed),
+      events: (since, update, failed) =>
+        c.onUpdate(api.calendar.read.listEvents, { token, since }, update, failed),
+      ensureDemo: () => c.mutation(api.calendar.demo.ensureDemoCalendars, { token }),
+    });
+
     return () => {
       for (const unsub of subs) unsub();
+      stopCalendar();
       sub.remove();
       (mailStore.getState() as any)._clearDispatch(owner);
     };

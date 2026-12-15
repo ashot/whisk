@@ -2,9 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   addCalendarDays,
   calendarKey,
-  calendarPreferences,
   calendarVisible,
-  withoutCopies,
   defaultEventTime,
   bookedMinutes,
   eventDuration,
@@ -14,7 +12,7 @@ import {
   localDayKey,
   localDayStart,
   locationLabel,
-  safeCalendarUrl,
+  eventJoinUrl,
   utcDayStamp,
   writableCalendar,
 } from "@mail/shared/src/lib/calendar";
@@ -25,7 +23,15 @@ import type {
 } from "@mail/shared/src/lib/calendarTypes";
 import { mailStore, useTracked } from "../store/mailStore";
 import { openGmailAuth, refreshSync } from "../sync/ConvexSync";
-import { calendarError, calendarWrite } from "../lib/calendarClient";
+import { calendarErrorMessage } from "@mail/shared/src/lib/calendar";
+import { accountCalendarProblem } from "@mail/shared/src/lib/calendarTrouble";
+import {
+  calendarView,
+  eventCalendar,
+  eventDay,
+  eventWriteProblem,
+  sharedCalendarNames,
+} from "@mail/shared/src/lib/calendarLayout";
 import { EventComposer } from "./EventComposer";
 import { EventDetail } from "./EventDetail";
 import "../design/calendar.css";
@@ -56,64 +62,19 @@ export function Calendar(): React.ReactElement {
   const dateInput = useRef<HTMLInputElement>(null);
   const minimum = addCalendarDays(today, -13);
   const maximum = addCalendarDays(today, 60);
-  const preferences = calendarPreferences(state.clientState.calendar);
+  const view = useMemo(
+    () =>
+      calendarView({
+        accounts: state.accounts,
+        calendars: state.calendars,
+        events: state.events,
+        clientState: state.clientState,
+      }),
+    [state.accounts, state.calendars, state.events, state.clientState],
+  );
+  const { preferences, calendars, visible, writable, events: shownEvents } = view;
   const accounts = Object.values(state.accounts);
-  const calendars = useMemo(
-    () =>
-      Object.values(state.calendars)
-        .filter(
-          (calendar) =>
-            !calendar.deleted &&
-            state.accounts[calendar.account_id] &&
-            (state.accounts[calendar.account_id].provider === "demo" ||
-              state.accounts[calendar.account_id].calendar_enabled),
-        )
-        .sort(
-          (a, b) =>
-            a.account_id.localeCompare(b.account_id) ||
-            Number(!!b.primary) - Number(!!a.primary) ||
-            a.summary.localeCompare(b.summary),
-        ),
-    [state.calendars, state.accounts],
-  );
-  const visible = calendars.filter((calendar) =>
-    calendarVisible(calendar, preferences),
-  );
-  const writable = [
-    ...visible.filter(writableCalendar),
-    ...calendars.filter(
-      (calendar) => writableCalendar(calendar) && !visible.includes(calendar),
-    ),
-  ];
-  const calendarMap = new Map(
-    calendars.map((calendar) => [
-      calendarKey(calendar.account_id, calendar.google_id),
-      calendar,
-    ]),
-  );
-  const visibleKeys = new Set(
-    visible.map((calendar) =>
-      calendarKey(calendar.account_id, calendar.google_id),
-    ),
-  );
-  // Primary calendars are named after their account, but secondary ones
-  // like "Personal" can repeat across accounts; only then is the email worth
-  // printing on each row.
-  const sharedNames = new Set(
-    visible
-      .map((calendar) => calendar.summary)
-      .filter((name, index, names) => names.indexOf(name) !== index),
-  );
-  const events = useMemo(
-    () =>
-      Object.values(state.events).filter(
-        (event) => !event.deleted && event.status !== "cancelled",
-      ),
-    [state.events],
-  );
-  const shownEvents = withoutCopies(events, calendars).filter((event) =>
-    visibleKeys.has(calendarKey(event.account_id, event.calendar_google_id)),
-  );
+  const sharedNames = sharedCalendarNames(visible);
   const days = Array.from({ length: count }, (_, index) =>
     addCalendarDays(anchor, index),
   ).filter((day) => day <= maximum);
@@ -136,9 +97,7 @@ export function Calendar(): React.ReactElement {
     ? state.events[state.calendarOpenId]
     : undefined;
   const selectedCalendar = selected
-    ? calendarMap.get(
-        calendarKey(selected.account_id, selected.calendar_google_id),
-      )
+    ? eventCalendar(view, selected)
     : undefined;
   const rememberFocus = () => {
     returnFocus.current =
@@ -179,36 +138,13 @@ export function Calendar(): React.ReactElement {
         : defaultEventTime(day, shownEvents, Date.now()),
     );
   };
-  const hiddenKeys = () =>
-    calendars
-      .filter(
-        (calendar) =>
-          !calendarVisible(
-            calendar,
-            calendarPreferences(mailStore.getState().clientState.calendar),
-          ),
-      )
-      .map((calendar) => calendarKey(calendar.account_id, calendar.google_id));
-  const setHidden = (hiddenCalendars: string[]) => {
-    const store = mailStore.getState();
-    store.setClientPref("calendar", {
-      ...store.clientState.calendar,
-      hiddenCalendars,
-    });
-  };
-  const toggleCalendar = (calendar: CalendarRow) => {
-    const key = calendarKey(calendar.account_id, calendar.google_id);
-    const hidden = new Set(hiddenKeys());
-    if (hidden.has(key)) hidden.delete(key);
-    else hidden.add(key);
-    setHidden([...hidden]);
-  };
+  const setHidden = (keys: string[]) => mailStore.getState().setHiddenCalendars(keys);
+  const toggleCalendar = (calendar: CalendarRow) =>
+    mailStore.getState().toggleCalendar(calendarKey(calendar.account_id, calendar.google_id));
   const saved = (payload: CalendarEventInput) => {
     const key = calendarKey(payload.account_id, payload.calendar_google_id);
-    setHidden(hiddenKeys().filter((hidden) => hidden !== key));
-    const day = payload.all_day
-      ? new Date(payload.start).toISOString().slice(0, 10)
-      : localDayKey(payload.start);
+    mailStore.getState().setCalendarHidden(key, false);
+    const day = eventDay(payload);
     // Stay put when the saved event is already on screen.
     if (day < anchor || day > days.at(-1)!) navigate(day);
   };
@@ -267,7 +203,8 @@ export function Calendar(): React.ReactElement {
   });
   // Sync trouble lives in the toolbar as a one-line status, never as a card
   // above the feed: the row is always there, so the timeline never moves.
-  const failing = accounts.filter((account) => account.calendar_error);
+  // Only sync trouble: a change Google refused is the event's to show.
+  const failing = accounts.filter((account) => accountCalendarProblem(account)?.kind === "sync");
   const syncIssue =
     failing.length === 1
       ? `${failing[0].email} isn't syncing`
@@ -277,7 +214,7 @@ export function Calendar(): React.ReactElement {
           ? "Calendar isn't syncing"
           : null;
   const syncIssueDetail = [
-    ...failing.map((account) => `${account.email}: ${account.calendar_error}`),
+    ...failing.map((account) => `${account.email}: ${accountCalendarProblem(account)!.text}`),
     state.calendarSyncError,
   ]
     .filter(Boolean)
@@ -286,12 +223,13 @@ export function Calendar(): React.ReactElement {
     if (retrying) return;
     setRetrying(true);
     try {
+      // Queued like every write: it reaches the server whenever it can.
       for (const account of failing)
-        await calendarWrite("retryCalendarWrites", { account_id: account._id });
+        mailStore.getState().retryCalendarWrites({ account_id: account._id });
+      // The action posts its own toast.
       await refreshSync();
-      mailStore.getState().pushToast("Refreshing calendar");
     } catch (failure) {
-      mailStore.getState().pushToast(calendarError(failure), "error");
+      mailStore.getState().pushToast(calendarErrorMessage(failure), "error");
     } finally {
       setRetrying(false);
     }
@@ -717,10 +655,8 @@ export function Calendar(): React.ReactElement {
                           </button>
                         );
                       const event = entry.row;
-                      const calendar = calendarMap.get(
-                        calendarKey(event.account_id, event.calendar_google_id),
-                      )!;
-                      const join = safeCalendarUrl(event.conference_url);
+                      const calendar = eventCalendar(view, event)!;
+                      const join = eventJoinUrl(event);
                       const declined = event.my_response === "declined";
                       const live =
                         !event.all_day &&
@@ -837,7 +773,9 @@ export function Calendar(): React.ReactElement {
                               </span>
                               {event.write_error ? (
                                 <small className="calendar-event-error">
-                                  Not synced · open to retry
+                                  {eventWriteProblem(event) === "refused"
+                                    ? "Change not saved"
+                                    : "Not synced · open to retry"}
                                 </small>
                               ) : event.pending_outbound ? (
                                 <small className="calendar-pending">

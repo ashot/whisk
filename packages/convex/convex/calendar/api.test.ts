@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { conferenceUrl, dateToUtcMidnight, listCalendars, listEvents, parseGoogleEvent, toGoogleEventBody, parseCalendarListEntry, safeUrl } from "./api";
+import { conferenceUrl, dateToUtcMidnight, listCalendars, listEvents, parseGoogleEvent, toGoogleEventBody, toGoogleEventPatch, parseCalendarListEntry, safeUrl } from "./api";
 import { validateEvent } from "./write";
 
 const originalFetch = globalThis.fetch;
@@ -19,6 +19,14 @@ describe("calendar parsing and validation", () => {
     expect(Number.isNaN(dateToUtcMidnight("2026-02-30"))).toBe(true);
     expect(Number.isNaN(dateToUtcMidnight("2026-2-3"))).toBe(true);
     expect(parseGoogleEvent({ id: "a", start: { date: "2026-02-30" }, end: { date: "2026-03-03" } }, "c")).toBeNull();
+  });
+  test("a patch between timed and all day clears the other form of the time", () => {
+    const allDay = toGoogleEventPatch({ start: Date.UTC(2026, 11, 21), end: Date.UTC(2026, 11, 22), all_day: true });
+    expect(allDay.start).toEqual({ date: "2026-12-21", dateTime: null, timeZone: null });
+    expect(allDay.end).toEqual({ date: "2026-12-22", dateTime: null, timeZone: null });
+    const timed = toGoogleEventPatch({ start: Date.UTC(2026, 11, 21, 16, 50), end: Date.UTC(2026, 11, 21, 17, 50), all_day: false });
+    expect(timed.start).toEqual({ dateTime: "2026-12-21T16:50:00.000Z", date: null });
+    expect(toGoogleEventPatch({ summary: "Only a title" })).toEqual({ summary: "Only a title" });
   });
   test("malformed live spans fail while untimed cancellations remain tombstones", () => {
     expect(parseGoogleEvent({ id: "x", status: "cancelled" }, "c")).toMatchObject({ start: 0, end: 0, status: "cancelled" });

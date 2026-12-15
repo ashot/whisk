@@ -4,7 +4,7 @@ import { internal } from "../_generated/api";
 import { Doc, Id } from "../_generated/dataModel";
 import { hashToken } from "../lib/auth";
 import { GmailApiError } from "../gmail/api";
-import { EventWrite, conferenceUrl, deleteEvent, getEvent, insertEvent, parseGoogleEvent, patchEvent, toGoogleEventBody } from "./api";
+import { EventWrite, conferenceUrl, deleteEvent, getEvent, insertEvent, parseGoogleEvent, patchEvent, toGoogleEventBody, toGoogleEventPatch } from "./api";
 import { calendarFor, canEdit, eventFor, writable } from "./write";
 
 export type CalendarOp = (
@@ -54,7 +54,7 @@ export async function runCalendarOutbound(ctx: Pick<ActionCtx, "runQuery" | "run
   }
   if (payload.op === "patch") {
     if (row.deleted) return;
-    const body = toGoogleEventBody(payload.patch);
+    const body = toGoogleEventPatch(payload.patch);
     let etag: string | undefined;
     if (payload.patch.attendees !== undefined) {
       const remote = await getEvent(accessToken, calendar.google_id, row.google_id);

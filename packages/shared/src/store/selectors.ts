@@ -9,6 +9,7 @@ import {
   type Thread,
   type ViewId,
 } from "./types";
+import type { CalendarMobileView } from "../lib/calendarTypes";
 import { CATEGORIES, type CategoryId, type CategoryMeta } from "../lib/categories";
 import { inHiddenTopic } from "../lib/notifications";
 import { DEFAULT_LENSES, IMPORTANT, inLens, lensesFromPrefs, type Lens } from "../lib/lenses";
@@ -292,6 +293,13 @@ export function threadDrafts(all: Record<string, Draft>, threadGmailId: string):
  *  the server echo folds it into `prefs`. Either is current. */
 export function clientPref<T = any>(state: { clientState: Record<string, any> }, key: string): T | undefined {
   return state.clientState[key] ?? state.clientState.prefs?.[key];
+}
+
+/** The phone calendar's view mode. Older builds kept it inside the
+ *  calendar pref, so that copy is read when the own key is unset. */
+export function calendarMobileView(state: { clientState: Record<string, any> }): CalendarMobileView {
+  const value = clientPref(state, "calendarMobileView") ?? state.clientState.calendar?.mobileView;
+  return value === "day" || value === "month" ? value : "list";
 }
 
 /** Whether the inbox shows as topics. Off by default: the plain list is

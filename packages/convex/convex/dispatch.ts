@@ -1,4 +1,4 @@
-import { createEvent, updateEvent, deleteEvent, rsvpEvent, retryCalendarWrites } from "./calendar/write";
+import { createEvent, updateEvent, deleteEvent, rsvpEvent, retryCalendarWrites, discardCalendarWrite } from "./calendar/write";
 import { v, type Infer } from "convex/values";
 import {
   applyPatches,
@@ -1146,6 +1146,7 @@ const SIDE_EFFECTS = {
   deleteEvent,
   rsvpEvent,
   retryCalendarWrites,
+  discardCalendarWrite,
   setCategory,
   setLensMark,
   saveLens,
@@ -1189,6 +1190,7 @@ type SideEffectName = keyof typeof SIDE_EFFECTS;
 export const DISPATCH_SCOPES: Record<SideEffectName, AppScope | null> = {
   createEvent: "calendar.write",
   retryCalendarWrites: "calendar.write",
+  discardCalendarWrite: "calendar.write",
   updateEvent: "calendar.write",
   deleteEvent: null,
   rsvpEvent: null,

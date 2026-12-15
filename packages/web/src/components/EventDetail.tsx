@@ -1,25 +1,29 @@
 import React, { useRef, useState } from "react";
 import {
   editableEvent,
-  eventDuration,
   eventRelative,
   locationLabel,
   meetingProvider,
+  eventJoinUrl,
   safeCalendarUrl,
   writableCalendar,
 } from "@mail/shared/src/lib/calendar";
+import {
+  calendarWriteFailure,
+  canRespondToEvent,
+  eventHasGuests,
+  eventWhen,
+  guestReplies,
+  guestRepliesLine,
+  sortedGuests,
+} from "@mail/shared/src/lib/eventDetail";
 import type {
   Calendar,
   CalendarEvent,
-  CalendarResponse,
 } from "@mail/shared/src/lib/calendarTypes";
 import type { Account } from "../store/types";
 import { mailStore } from "../store/mailStore";
-import {
-  calendarError,
-  calendarWrite,
-  calendarWriteMessage,
-} from "../lib/calendarClient";
+import { eventWriteProblem } from "@mail/shared/src/lib/calendarLayout";
 import { EventNotes } from "./EventNotes";
 import {
   CalendarDialog,
@@ -40,90 +44,59 @@ export function EventDetail({
   onClose: () => void;
   onEdit: () => void;
 }): React.ReactElement {
-  const [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
-  const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState(false);
+  // "delete" asks before deleting the event; "discard" before dropping a
+  // create Google refused, which takes the event with it.
+  const [confirm, setConfirm] = useState<"delete" | "discard" | null>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
-  useCalendarConfirmationFocus(confirm, deleteButton);
+  useCalendarConfirmationFocus(confirm === "delete", deleteButton);
   const canEdit = editableEvent(event, calendar);
-  const canRespond =
-    writableCalendar(calendar) &&
-    !event.organizer?.self &&
-    event.attendees.some((guest) => guest.self && !guest.organizer);
-  const join = safeCalendarUrl(event.conference_url);
+  const canRespond = canRespondToEvent(event, calendar);
+  const join = eventJoinUrl(event);
   const relative = eventRelative(event);
   const locationUrl = safeCalendarUrl(event.location?.trim());
-  const replies = event.attendees.reduce(
-    (count, guest) => {
-      const key = (guest.response_status ??
-        "needsAction") as keyof typeof count;
-      if (key in count) count[key] += 1;
-      return count;
-    },
-    { accepted: 0, tentative: 0, declined: 0, needsAction: 0 },
-  );
-  const guests = [...event.attendees].sort(
-    (a, b) =>
-      Number(!!b.organizer) - Number(!!a.organizer) ||
-      Number(!!b.self) - Number(!!a.self),
-  );
+  const replies = guestRepliesLine(guestReplies(event.attendees));
+  const guests = sortedGuests(event.attendees);
   const provider = safeCalendarUrl(event.html_link);
-  const date = new Intl.DateTimeFormat(undefined, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-    ...(event.all_day ? { timeZone: "UTC" } : {}),
-  });
-  const clock = new Intl.DateTimeFormat(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  const endDate = event.all_day ? event.end - 86400000 : event.end;
-  const sameDay = date.format(event.start) === date.format(endDate);
-  const run = async (
-    action: "deleteEvent" | "rsvpEvent" | "retryCalendarWrites",
-    response?: CalendarResponse,
+  const when = eventWhen(event);
+  const problem = eventWriteProblem(event);
+  // Google's error on a synced write, named and sorted into retry or discard.
+  const failure =
+    problem === "google" ? calendarWriteFailure(event.write_error, event) : null;
+  // Every write lands here at once and queues for the server; the store
+  // says where it went and marks the event if the server refuses it.
+  const run = (
+    action: "deleteEvent" | "rsvpEvent" | "retry" | "dismiss" | "discardChange",
+    response?: "accepted" | "tentative" | "declined",
   ) => {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    setError("");
-    try {
-      await calendarWrite(action, {
-        account_id: event.account_id,
-        calendar_google_id: event.calendar_google_id,
-        google_id: event.google_id,
-        ...(response ? { response } : {}),
-      });
-      mailStore
-        .getState()
-        .pushToast(
-          action === "deleteEvent"
-            ? account.provider === "demo"
-              ? "Event deleted"
-              : "Deletion queued for Google Calendar"
-            : action === "retryCalendarWrites"
-              ? "Retrying calendar changes"
-              : calendarWriteMessage(account._id, "Reply"),
-        );
-      if (action === "deleteEvent") onClose();
-    } catch (failure) {
-      setError(calendarError(failure));
-    } finally {
-      busyRef.current = false;
-      setBusy(false);
+    const store = mailStore.getState();
+    const target = {
+      account_id: event.account_id,
+      calendar_google_id: event.calendar_google_id,
+      google_id: event.google_id,
+    };
+    if (action === "retry") store.retryEvent(event._id);
+    else if (action === "dismiss") store.markEventWriteError(event._id, null);
+    else if (action === "discardChange") {
+      // Gives up on the change Google refused: an edit puts Google's copy
+      // back, a create removes the event.
+      store.discardCalendarWrite(target);
+      if (failure?.what === "create") onClose();
+    }
+    else if (action === "rsvpEvent" && response)
+      store.rsvpEvent({ ...target, response });
+    else if (action === "deleteEvent") {
+      // A create the server refused never reached Google: drop it here.
+      if (problem === "unsaved") store.discardEvent(event._id);
+      else store.deleteEvent(target);
+      onClose();
     }
   };
   return (
     <CalendarDialog
       title={event.summary || "Event details"}
       onDismiss={() => {
-        if (!busyRef.current) {
-          if (confirm) setConfirm(false);
-          else onClose();
-        }
+        if (confirm) setConfirm(null);
+        else onClose();
       }}
     >
       <div className="calendar-detail">
@@ -139,7 +112,6 @@ export function EventDetail({
           <button
             className="calendar-icon-button"
             aria-label="Close event details"
-            disabled={busy}
             onClick={onClose}
           >
             <CloseIcon />
@@ -147,17 +119,10 @@ export function EventDetail({
         </header>
         <h2>{event.summary || "Untitled event"}</h2>
         <div className="calendar-detail-when">
+          <p>{when.date}</p>
           <p>
-            {date.format(event.start)}
-            {!sameDay && ` – ${date.format(endDate)}`}
-          </p>
-          <p>
-            {event.all_day
-              ? sameDay
-                ? "All day"
-                : `All day · ${Math.round((event.end - event.start) / 86400000)} days`
-              : `${clock.format(event.start)} – ${clock.format(event.end)}`}
-            {!event.all_day && <small>{eventDuration(event)}</small>}
+            {when.time}
+            {when.duration && <small>{when.duration}</small>}
             {relative && (
               <b
                 className={`calendar-tag${relative.startsWith("Now") ? " is-now" : ""}`}
@@ -172,16 +137,56 @@ export function EventDetail({
             Changes queued for Google Calendar…
           </p>
         )}
-        {event.write_error && (
+        {problem && (
           <div className="calendar-error" role="alert">
-            <p>Your latest changes haven’t reached Google Calendar.</p>
-            <button
-              className="calendar-button"
-              disabled={busy}
-              onClick={() => void run("retryCalendarWrites")}
-            >
-              Retry changes
-            </button>
+            <p>
+              {failure ? (
+                <>
+                  {failure.title}
+                  {failure.detail && <small> {failure.detail}</small>}
+                </>
+              ) : (
+                <>
+                  {problem === "unsaved"
+                    ? "This event wasn’t added to Google Calendar."
+                    : "Your change wasn’t saved."}{" "}
+                  <small>{event.write_error}</small>
+                  {problem === "refused" && (
+                    <small> The event is back the way it was.</small>
+                  )}
+                </>
+              )}
+            </p>
+            {problem === "refused" && (
+              <button className="calendar-button" onClick={() => run("dismiss")}>
+                Dismiss
+              </button>
+            )}
+            {(problem === "unsaved" || failure?.retryable) && (
+              <button className="calendar-button" onClick={() => run("retry")}>
+                {problem === "unsaved" ? "Retry" : "Retry changes"}
+              </button>
+            )}
+            {failure && (
+              <button
+                className={`calendar-button is-danger${failure.retryable ? " is-quiet" : ""}`}
+                onClick={() =>
+                  failure.what === "create"
+                    ? setConfirm("discard")
+                    : run("discardChange")
+                }
+              >
+                {failure.what === "create" ? "Discard event" : "Discard my change"}
+              </button>
+            )}
+            {problem === "unsaved" && (
+              <button
+                className="calendar-button is-danger is-quiet"
+                onClick={() => run("deleteEvent")}
+              >
+                Discard
+              </button>
+            )}
           </div>
         )}
         {join && (
@@ -233,8 +238,7 @@ export function EventDetail({
                     event.my_response === response ? "is-selected" : ""
                   }
                   aria-pressed={event.my_response === response}
-                  disabled={busy}
-                  onClick={() => void run("rsvpEvent", response)}
+                  onClick={() => run("rsvpEvent", response)}
                 >
                   {label}
                 </button>
@@ -272,21 +276,12 @@ export function EventDetail({
             <EventNotes text={event.description} />
           </section>
         )}
-        {!!event.attendees.length && (
+        {eventHasGuests(event.attendees) && (
           <section className="calendar-detail-section">
             <h3>
               {event.attendees.length}{" "}
               {event.attendees.length === 1 ? "guest" : "guests"}
-              <span>
-                {[
-                  replies.accepted && `${replies.accepted} yes`,
-                  replies.tentative && `${replies.tentative} maybe`,
-                  replies.declined && `${replies.declined} no`,
-                  replies.needsAction && `${replies.needsAction} awaiting`,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
+              <span>{replies}</span>
             </h3>
             <ul className="calendar-guests">
               {guests.map((guest) => {
@@ -318,12 +313,27 @@ export function EventDetail({
           </section>
         )}
         <p className="calendar-detail-account">{account.email}</p>
-        {error && (
-          <p className="calendar-error" role="alert">
-            {error}
-          </p>
-        )}
-        {confirm ? (
+        {confirm === "discard" ? (
+          <div className="calendar-confirm" role="alert">
+            <span>
+              Discard this event? Google Calendar never added it, so it goes
+              from here too.
+            </span>
+            <button
+              className="calendar-button is-danger"
+              onClick={() => run("discardChange")}
+            >
+              Discard event
+            </button>
+            <button
+              className="calendar-button"
+              autoFocus
+              onClick={() => setConfirm(null)}
+            >
+              Keep event
+            </button>
+          </div>
+        ) : confirm ? (
           <div className="calendar-confirm" role="alert">
             <span>
               {account.provider === "demo"
@@ -334,16 +344,14 @@ export function EventDetail({
             </span>
             <button
               className="calendar-button is-danger"
-              disabled={busy}
-              onClick={() => void run("deleteEvent")}
+              onClick={() => run("deleteEvent")}
             >
-              {busy ? "Deleting…" : "Delete event"}
+              Delete event
             </button>
             <button
               className="calendar-button"
               autoFocus
-              disabled={busy}
-              onClick={() => setConfirm(false)}
+              onClick={() => setConfirm(null)}
             >
               Keep event
             </button>
@@ -359,7 +367,6 @@ export function EventDetail({
               <div>
                 <button
                   className="calendar-button"
-                  disabled={busy}
                   onClick={onEdit}
                 >
                   Edit event
@@ -367,8 +374,7 @@ export function EventDetail({
                 <button
                   ref={deleteButton}
                   className="calendar-button is-danger is-quiet"
-                  disabled={busy}
-                  onClick={() => setConfirm(true)}
+                  onClick={() => setConfirm("delete")}
                 >
                   Delete…
                 </button>

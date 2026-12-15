@@ -79,6 +79,9 @@ export const MAIL_PLATFORM_CONFIG: PlatformConfig = {
         rail_collapsed: "local_wins",
         notifications: "local_wins",
         calendar: "local_wins",
+        calendarHidden: "local_wins",
+        calendarMeetings: "local_wins",
+        calendarMobileView: "local_wins",
         inbox: "local_wins",
         clustering: "local_wins",
         send_from: "local_wins",
@@ -95,6 +98,7 @@ export const MAIL_PLATFORM_CONFIG: PlatformConfig = {
   rekeyExtra: (draft: any, oldId: string, newId: string) => {
     if (draft.focusedThreadId === oldId) draft.focusedThreadId = newId;
     if (draft.openThreadId === oldId) draft.openThreadId = newId;
+    if (draft.calendarOpenId === oldId) draft.calendarOpenId = newId;
   },
   // User-authored content never drops from the outbox. applyThreadOps is here
   // too: a dropped archive/read/label op would otherwise leave the client
@@ -113,6 +117,15 @@ export const MAIL_PLATFORM_CONFIG: PlatformConfig = {
     // leave agents seeing mail the person meant to hide.
     "savePrivacyRules",
     "setPrivate",
+    // Calendar writes are the person's word and the server dedups them
+    // (createEvent on client_id; patch, delete and RSVP converge on the
+    // same row), so a replay is always safe.
+    "createEvent",
+    "updateEvent",
+    "deleteEvent",
+    "rsvpEvent",
+    "retryCalendarWrites",
+    "discardCalendarWrite",
   ]),
   // Draft autosaves are full-value LWW per draft — keep only the newest row
   // per draft in the durable queue.
@@ -125,3 +138,22 @@ export const MAIL_PLATFORM_CONFIG: PlatformConfig = {
       typeof args[0] === "string" ? `setClientPref:${args[0]}` : null,
   },
 };
+
+type CacheStore = { getState: () => any; setState: (partial: any) => void };
+
+/** Persistence hooks both hosts pass to createPersistence. The roster is a
+ *  "fill" key so a stale cached roster never overwrites a live one, but the
+ *  engine only fills a null slot and the store starts the roster as {}. With
+ *  no network the live roster never comes, so without this the cached
+ *  accounts never land and the app waits on a spinner instead of opening on
+ *  the mail and calendar it already holds. */
+export function mailPersistenceHooks(store: CacheStore) {
+  return {
+    onCritical: (cached: Record<string, any>) => {
+      const cachedAccounts = cached.accounts;
+      if (!cachedAccounts || !Object.keys(cachedAccounts).length) return;
+      if (Object.keys(store.getState().accounts ?? {}).length) return;
+      store.setState({ accounts: cachedAccounts });
+    },
+  };
+}
