@@ -24,7 +24,7 @@ setPlatformEnv({ productName: "Whisk" });
 
 const program = new Command()
   .name("whisk")
-  .description("Read, search, write and triage your mail from the terminal")
+  .description("Read, search, write and triage your mail, and manage your calendar, from the terminal")
   .version("0.1.0")
   .showHelpAfterError()
   .configureHelp({ sortSubcommands: false })
@@ -33,6 +33,7 @@ const program = new Command()
     `
 Ids are Gmail thread ids as shown by ${fmt.cmd("whisk ls")}; a message id works wherever a thread id does.
 Every read takes ${fmt.cmd("--json")}. Writes take ${fmt.cmd("--wait")} to block until Gmail has them.
+Calendar: ${fmt.cmd("whisk cal --help")} (timeline, free time, add, edit, rsvp, rm).
 Run ${fmt.cmd("whisk snippet show")} for the one-page reference agents get.`,
   );
 
@@ -41,11 +42,11 @@ registerRead(program);
 registerWrite(program);
 registerTriage(program);
 registerSubscribe(program);
+registerCalendar(program);
 registerSnippet(program);
 registerTopics(program);
 registerViews(program);
 registerPrivacy(program);
-registerCalendar(program);
 
 program.parseAsync(process.argv).catch((error: unknown) => {
   const message = error instanceof NotAuthed ? error.message : errorMessage(error);

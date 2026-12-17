@@ -30,6 +30,11 @@ trash and permanent delete are theirs to authorize, so before mail leaves in
 their name, make sure they asked for it. Ids are Gmail thread ids; a message
 id works wherever a thread id does.
 
+\`whisk cal\` is their calendar the same way: every connected account's
+calendars in one timeline, with event ids from Google Calendar. Adding or
+changing an event with guests emails them; deleting one cancels it for them,
+and an RSVP answers in their name, so do those only when asked.
+
 Reads reach the whole mailbox, as far back as it goes: \`-n\` on \`ls\` and
 \`search\` has no cap, and whatever Whisk has not synced yet comes from Gmail.
 A big sweep (every thread in Sent, a year of one sender) is one command with a
@@ -116,6 +121,16 @@ whisk private                      # this login's access; rules and counts on a 
 whisk private preview|add|edit|rm  # rules in plain words; whisk private mark|unmark|reset <id…> by hand
 whisk private token <name>         # a login for an agent that never sees private mail (--can read,draft)
 
+# Calendar: every connected account's calendars together (times are local)
+whisk cal                          # today; whisk cal week; whisk cal list --from fri --days 3 (--to, --search "1:1")
+whisk cal show <event-id>          # time, place, join link, guests and their answers, notes
+whisk cal free [day]               # open time between 9:00 and 18:00
+whisk cal add "Sync" --start "tue 2pm" --duration 45m --guests ada@x.org   # --from <account> with several; --all-day
+whisk cal edit <event-id> --start "wed 3pm" --add-guests bo@x.org          # organizer only; length kept unless --end/--duration
+whisk cal rsvp <event-id> yes|maybe|no
+whisk cal rm <event-id> [--yes]    # --yes when guests will get a cancellation
+whisk cal calendars; whisk cal retry   # sources and write access; resend changes that failed
+
 # Linking: when you mention a thread to the human, give them the link
 whisk link <id…>                   # https://whisk.email/#t/<id>, one per id; opens straight onto the thread
 whisk open <id>                    # the same link, opened in the browser (--print for the URL only)
@@ -133,7 +148,8 @@ export const MAIL_SNIPPET_DEF: SnippetDefinition = {
   detail:
     "Adds a ## Mail section describing the whisk command line: listing and reading " +
     "threads, Gmail search, sending and replying, triage verbs, snooze and follow-up, " +
-    "and the AI helpers. Agents call it when a task touches email; nothing runs on its own.",
+    "the calendar (timeline, free time, add, edit, RSVP, delete) and the AI helpers. " +
+    "Agents call it when a task touches email or the calendar; nothing runs on its own.",
   writesTo: "CLAUDE.md — a ## Mail section with the command reference",
   shipped: "2026-09-02",
   enabledKey: "mail_snippet_enabled",
@@ -193,7 +209,7 @@ export function mailSkill(): string {
   const body = MAIL_SNIPPET.replace(MAIL_SNIPPET_END, "").trim().replace(/^## Mail\n+/, "");
   return `---
 name: whisk
-description: Read, search, send, reply to and triage the human's Gmail from the terminal with the whisk CLI. Use whenever a task touches their email, such as finding a message, answering or sending one, waiting on a reply, or cleaning up the inbox.
+description: Read, search, send, reply to and triage the human's Gmail, and read and manage their Google Calendar, from the terminal with the whisk CLI. Use whenever a task touches their email or calendar, such as finding a message, answering or sending one, waiting on a reply, cleaning up the inbox, checking their schedule or free time, or adding, moving or answering an event.
 ---
 
 # Mail with whisk

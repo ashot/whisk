@@ -40,7 +40,7 @@ whisk read <id>                           # a whole thread, quoted trails trimme
 echo "Works for me." | whisk reply <id>
 whisk archive <id> <id>                   # also trash, star, mark read, label, snooze, file into a lane
 whisk summarize <id>; whisk suggest <id>  # AI summary, and a reply drafted in your voice
-whisk cal                                 # calendar across connected accounts
+whisk cal                                 # calendar across connected accounts (week, list, show, free, add, edit, rsvp, rm)
 ```
 
 `whisk --help` lists every command and `whisk <command> --help` its options.

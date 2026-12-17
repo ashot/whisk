@@ -7,98 +7,229 @@ import type {
 } from "@mail/shared/src/lib/calendarTypes";
 import {
   addCalendarDays,
+  editableEvent,
   eventOnDay,
   eventTimeLabel,
+  freeSlots,
   localDayKey,
+  safeCalendarUrl,
+  utcDayStamp,
   withoutCopies,
 } from "@mail/shared/src/lib/calendar";
 import { drainDeltaPages } from "@mail/shared/src/store/deltaPages";
 import { dispatch, scopeAccounts, sendingAccount, session } from "../mail";
 import { query } from "../client";
-import { eventInput, pickCalendar, type EventOptions } from "../calendar";
+import {
+  dayKey,
+  eventInput,
+  eventPatch,
+  findEvent,
+  pickCalendar,
+  rsvpResponse,
+  type EditOptions,
+  type EventOptions,
+} from "../calendar";
 import { accountOption, jsonOption } from "./shared";
 
 type ReadOptions = { account?: string; json?: boolean };
-async function timeline(period: string, opts: ReadOptions) {
-  if (period !== "today" && period !== "week")
-    throw new Error("Use whisk cal today or whisk cal week.");
-  const accounts = scopeAccounts((await session()).accounts, opts.account);
+type RangeOptions = ReadOptions & {
+  from?: string;
+  to?: string;
+  days?: string;
+  search?: string;
+};
+
+const MAX_DAYS = 120;
+
+async function load(account?: string) {
+  const accounts = scopeAccounts((await session()).accounts, account);
   const ids = new Set(accounts.map((a) => a._id));
-  const [calendars, first] = await Promise.all([
-    query(api.calendar.read.listCalendars, {}),
+  const [allCalendars, first] = await Promise.all([
+    query(api.calendar.read.listCalendars, {}) as Promise<Calendar[]>,
     query(api.calendar.read.listEvents, {}),
   ]);
-  const events = new Map<string, CalendarEvent>();
+  const byId = new Map<string, CalendarEvent>();
   await drainDeltaPages(
     first,
     (since) => query(api.calendar.read.listEvents, { since }),
-    (rows) => rows.forEach((row) => events.set(row._id, row)),
+    (rows) => rows.forEach((row) => byId.set(row._id, row)),
   );
-  const today = localDayKey(Date.now());
-  const days = Array.from({ length: period === "today" ? 1 : 7 }, (_, i) =>
-    addCalendarDays(today, i),
+  const calendars = allCalendars.filter(
+    (c) => !c.deleted && ids.has(c.account_id),
   );
-  const visible = new Set(
-    calendars
-      .filter((c) => !c.deleted)
-      .map((c) => `${c.account_id}:${c.google_id}`),
-  );
-  const rows = withoutCopies([...events.values()], calendars)
-    .filter(
-      (e) =>
-        ids.has(e.account_id) &&
-        visible.has(`${e.account_id}:${e.calendar_google_id}`) &&
-        days.some((day) => eventOnDay(e, day)),
-    )
+  const calendarOf = (e: CalendarEvent) =>
+    calendars.find(
+      (c) =>
+        c.account_id === e.account_id && c.google_id === e.calendar_google_id,
+    );
+  const events = withoutCopies([...byId.values()], allCalendars)
+    .filter((e) => !e.deleted && calendarOf(e))
     .sort((a, b) => a.start - b.start || a._id.localeCompare(b._id));
+  const emailOf = (id: string) => accounts.find((a) => a._id === id)?.email;
+  return { accounts, calendars, events, calendarOf, emailOf };
+}
+
+type Loaded = Awaited<ReturnType<typeof load>>;
+
+function status(event: CalendarEvent): string {
+  return [
+    event.my_response === "declined" ? " · Declined" : "",
+    event.my_response === "tentative" ? " · Maybe" : "",
+    event.my_response === "needsAction" ? " · Not answered" : "",
+    event.write_error ? ` · Failed: ${event.write_error}` : "",
+    !event.write_error && event.pending_outbound ? " · Pending" : "",
+  ].join("");
+}
+
+function range(opts: RangeOptions, fallbackDays: number): string[] {
+  const today = localDayKey(Date.now());
+  const from = opts.from ? dayKey(opts.from) : today;
+  const count = opts.to
+    ? Math.round((utcDayStamp(dayKey(opts.to)) - utcDayStamp(from)) / 86_400_000) + 1
+    : opts.days
+      ? Number(opts.days)
+      : fallbackDays;
+  if (!Number.isInteger(count) || count < 1 || count > MAX_DAYS)
+    throw new Error(`The range must cover 1 to ${MAX_DAYS} days, with --to on or after --from.`);
+  return Array.from({ length: count }, (_, i) => addCalendarDays(from, i));
+}
+
+async function timeline(opts: RangeOptions, fallbackDays: number) {
+  const days = range(opts, fallbackDays);
+  const { events, calendarOf, emailOf } = await load(opts.account);
+  const needle = opts.search?.toLowerCase();
+  const rows = events.filter(
+    (e) =>
+      days.some((day) => eventOnDay(e, day)) &&
+      (!needle ||
+        [e.summary, e.location, e.description, ...e.attendees.map((a) => `${a.name ?? ""} ${a.email}`)]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle)),
+  );
   if (opts.json) {
     console.log(JSON.stringify(rows, null, 2));
     return;
   }
+  const today = localDayKey(Date.now());
   for (const day of days) {
-    console.log(`\n${day}${day === today ? " · Today" : ""}`);
     const onDay = rows.filter((e) => eventOnDay(e, day));
-    for (const event of onDay) {
-      const calendar = calendars.find(
-        (c) =>
-          c.account_id === event.account_id &&
-          c.google_id === event.calendar_google_id,
-      );
+    if (!onDay.length && needle) continue;
+    console.log(`\n${day}${day === today ? " · Today" : ""}`);
+    for (const event of onDay)
       console.log(
-        `  ${eventTimeLabel(event, day).padEnd(10)} ${event.summary || "Untitled event"}${event.my_response === "declined" ? " · Declined" : ""}\n             ${calendar?.summary ?? "Calendar"} · ${accounts.find((a) => a._id === event.account_id)?.email} · ${event.google_id}`,
+        `  ${eventTimeLabel(event, day).padEnd(10)} ${event.summary || "Untitled event"}${status(event)}\n             ${calendarOf(event)?.summary ?? "Calendar"} · ${emailOf(event.account_id)} · ${event.google_id}`,
       );
-    }
     if (!onDay.length) console.log("  No events");
   }
+  if (needle && !rows.length) console.log(`No events match "${opts.search}".`);
   console.log(
-    "\nSynced calendars · times are local · whisk cal calendars lists sources",
+    "\nSynced calendars · times are local · whisk cal show <id> for details",
   );
+}
+
+function when(event: CalendarEvent): string {
+  if (event.all_day) {
+    const last = addCalendarDays(new Date(event.end).toISOString().slice(0, 10), -1);
+    const first = new Date(event.start).toISOString().slice(0, 10);
+    return first === last ? `${first} · All day` : `${first} – ${last} · All day`;
+  }
+  const f = new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const t = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  return localDayKey(event.start) === localDayKey(event.end - 1)
+    ? `${f.format(event.start)} – ${t.format(event.end)}`
+    : `${f.format(event.start)} – ${f.format(event.end)}`;
+}
+
+function describe(event: CalendarEvent, loaded: Loaded): string {
+  const calendar = loaded.calendarOf(event);
+  const link = safeCalendarUrl(event.conference_url);
+  const lines = [
+    `${event.summary || "Untitled event"}${status(event)}`,
+    when(event),
+    `${calendar?.summary ?? "Calendar"} · ${loaded.emailOf(event.account_id)}`,
+    event.location ? `Location: ${event.location}` : "",
+    link ? `Join: ${link}` : "",
+    event.organizer
+      ? `Organizer: ${event.organizer.name ? `${event.organizer.name} <${event.organizer.email}>` : event.organizer.email}${event.organizer.self ? " (you)" : ""}`
+      : "",
+    event.recurring || event.recurring_event_id ? "Repeats (edit the series in Google Calendar)" : "",
+    event.attendees.length
+      ? `Guests:\n${event.attendees
+          .map(
+            (a) =>
+              `  ${a.name ? `${a.name} <${a.email}>` : a.email}  ${a.response_status ?? "needsAction"}${a.self ? " (you)" : ""}${a.organizer ? " (organizer)" : ""}${a.optional ? " (optional)" : ""}`,
+          )
+          .join("\n")}`
+      : "",
+    event.description ? `\n${event.description}` : "",
+    `\nid ${event.google_id}${calendar && editableEvent(event, calendar) ? " · editable" : ""}${event.html_link ? ` · ${event.html_link}` : ""}`,
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
+function queued(account: { provider?: string }, what = "Event") {
+  return account.provider === "demo"
+    ? `${what} saved in the demo calendar.`
+    : `${what} queued for Google Calendar. whisk cal show <id> reports sync status.`;
+}
+
+async function target(id: string, opts: ReadOptions) {
+  const loaded = await load(opts.account);
+  const event = findEvent(loaded.events, id);
+  const calendar = loaded.calendarOf(event)!;
+  const account = loaded.accounts.find((a) => a._id === event.account_id)!;
+  return { loaded, event, calendar, account };
 }
 
 export function registerCalendar(program: Command) {
   const cal = program
     .command("cal")
-    .description("Calendar timeline across your connected accounts");
-  jsonOption(accountOption(cal)).action((opts: ReadOptions) =>
-    timeline("today", opts),
-  );
-  for (const period of ["today", "week"])
-    jsonOption(
-      accountOption(
-        cal
-          .command(period)
-          .description(
-            period === "today"
-              ? "Today’s events"
-              : "Today and the next six days",
-          ),
-      ),
-    ).action((opts: ReadOptions) => timeline(period, { ...cal.opts(), ...opts }));
+    .description("your calendar across every connected account: timeline, free time, add, edit, rsvp, rm")
+    .addHelpText(
+      "after",
+      `
+With no command, today's events. Times are local; flags before the command apply to it.
+Event ids are the ids the timeline prints. One that is in two accounts needs --account.
+Edit and rm work on events you organize (not repeating ones); rsvp answers invitations.
+
+Examples:
+  whisk cal week
+  whisk cal list --from fri --days 3 --search standup
+  whisk cal free tomorrow
+  whisk cal add "Sync" --start "tue 2pm" --duration 45m --guests ada@x.org
+  whisk cal add "Away" --start 2026-10-01 --end 2026-10-03 --all-day
+  whisk cal edit <id> --start "wed 3pm" --add-guests bo@x.org
+  whisk cal rsvp <id> maybe
+  whisk cal rm <id> --yes`,
+    );
+  const rangeOptions = (cmd: Command) =>
+    jsonOption(accountOption(cmd))
+      .option("--from <day>", "first day: YYYY-MM-DD, today, tomorrow, fri, 2w…")
+      .option("--to <day>", "last day, inclusive")
+      .option("--days <n>", `number of days (up to ${MAX_DAYS})`)
+      .option("--search <text>", "only events whose title, place, notes or guests match");
+  rangeOptions(cal).action((opts: RangeOptions) => timeline(opts, 1));
+  for (const [period, days, about] of [
+    ["today", 1, "today’s events"],
+    ["week", 7, "today and the next six days"],
+    ["list", 14, "events in a range (default: the next 14 days)"],
+  ] as const)
+    rangeOptions(cal.command(period).description(about)).action(
+      (opts: RangeOptions) => timeline({ ...cal.opts(), ...opts }, days),
+    );
   jsonOption(
     accountOption(
       cal
         .command("calendars")
-        .description("List readable calendars and write permissions"),
+        .description("readable calendars and whether you can write to them"),
     ),
   ).action(async (opts: ReadOptions) => {
     opts = { ...cal.opts(), ...opts };
@@ -119,7 +250,7 @@ export function registerCalendar(program: Command) {
   });
   cal
     .command("add <title>")
-    .description("Create an event; guest invitations are sent by Google")
+    .description("create an event; guests get an invitation from Google")
     .requiredOption(
       "--start <when>",
       "local date/time, ISO offset, or e.g. tomorrow 9am",
@@ -163,10 +294,133 @@ export function registerCalendar(program: Command) {
         console.log(
           opts.json
             ? JSON.stringify(result, null, 2)
-            : account.provider === "demo"
-              ? "Event saved in the demo calendar."
-              : "Event queued for Google Calendar. Check Whisk for sync status.",
+            : `${queued(account)}\nid ${result.google_id}`,
         );
       },
     );
+
+  jsonOption(
+    accountOption(cal.command("show <id>").description("one event: time, place, join link, guests and their answers, notes")),
+  ).action(async (id: string, opts: ReadOptions) => {
+    opts = { ...cal.opts(), ...opts };
+    const { loaded, event } = await target(id, opts);
+    console.log(opts.json ? JSON.stringify(event, null, 2) : describe(event, loaded));
+  });
+
+  accountOption(
+    cal
+      .command("edit <id>")
+      .description("change an event you organize; guests are notified by Google")
+      .option("--title <text>")
+      .option("--start <when>", "new start; the length is kept unless --end or --duration")
+      .option("--end <when>", "new end; exclusive YYYY-MM-DD for all-day events")
+      .option("--duration <length>", "30m or 2h")
+      .option("--all-day", "make it all-day (needs a date-only --start)")
+      .option("--timed", "make an all-day event timed (needs --start)")
+      .option("--location <text>", "\"\" clears it")
+      .option("--notes <text>", "\"\" clears it")
+      .option("--guests <emails>", "replace the guest list")
+      .option("--add-guests <emails>", "invite more people")
+      .option("--remove-guests <emails>", "uninvite people")
+      .option("--json"),
+  ).action(async (id: string, opts: EditOptions & ReadOptions) => {
+    opts = { ...cal.opts(), ...opts };
+    const { event, calendar, account } = await target(id, opts);
+    if (!editableEvent(event, calendar))
+      throw new Error(
+        event.recurring || event.recurring_event_id
+          ? "Repeating events are edited in Google Calendar."
+          : "Only the organizer can change this event, on a writable calendar. whisk cal rsvp answers an invitation.",
+      );
+    const result = await dispatch("updateEvent", {
+      account_id: event.account_id,
+      calendar_google_id: event.calendar_google_id,
+      google_id: event.google_id,
+      patch: eventPatch(event, opts),
+    });
+    console.log(opts.json ? JSON.stringify(result, null, 2) : queued(account, "Change"));
+  });
+
+  accountOption(
+    cal
+      .command("rm <id>")
+      .alias("delete")
+      .description("delete an event you organize; guests get a cancellation")
+      .option("--yes", "confirm when guests will be told it is cancelled")
+      .option("--json"),
+  ).action(async (id: string, opts: ReadOptions & { yes?: boolean }) => {
+    opts = { ...cal.opts(), ...opts };
+    const { event, calendar, account } = await target(id, opts);
+    if (!editableEvent(event, calendar))
+      throw new Error(
+        "Only the organizer can delete this event (and not one that repeats). To leave someone else’s event: whisk cal rsvp <id> no",
+      );
+    const others = event.attendees.filter((a) => !a.self && !a.organizer);
+    if (others.length && !opts.yes)
+      throw new Error(
+        `${others.length} guest${others.length === 1 ? "" : "s"} will get a cancellation. Add --yes to delete.`,
+      );
+    const result = await dispatch("deleteEvent", {
+      account_id: event.account_id,
+      calendar_google_id: event.calendar_google_id,
+      google_id: event.google_id,
+    });
+    console.log(opts.json ? JSON.stringify(result, null, 2) : queued(account, "Deletion"));
+  });
+
+  accountOption(
+    cal
+      .command("rsvp <id> <answer>")
+      .description("answer an invitation: yes, maybe or no")
+      .option("--json"),
+  ).action(async (id: string, answer: string, opts: ReadOptions) => {
+    opts = { ...cal.opts(), ...opts };
+    const response = rsvpResponse(answer);
+    const { event, account } = await target(id, opts);
+    if (event.organizer?.self || !event.attendees.some((a) => a.self && !a.organizer))
+      throw new Error("That event is not an invitation to you.");
+    const result = await dispatch("rsvpEvent", {
+      account_id: event.account_id,
+      calendar_google_id: event.calendar_google_id,
+      google_id: event.google_id,
+      response,
+    });
+    console.log(opts.json ? JSON.stringify(result, null, 2) : queued(account, "Reply"));
+  });
+
+  jsonOption(
+    accountOption(
+      cal
+        .command("free [day]")
+        .description("open time between 9:00 and 18:00 on a day (default today), across every calendar"),
+    ),
+  ).action(async (day: string | undefined, opts: ReadOptions) => {
+    opts = { ...cal.opts(), ...opts };
+    const key = dayKey(day ?? "today");
+    const { events } = await load(opts.account);
+    const slots = freeSlots(events, key);
+    if (opts.json) {
+      console.log(JSON.stringify(slots.map((s) => ({ ...s, start_iso: new Date(s.start).toISOString(), end_iso: new Date(s.end).toISOString() })), null, 2));
+      return;
+    }
+    const t = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    console.log(
+      `${key}\n${slots.map((s) => `  ${t.format(s.start)} – ${t.format(s.end)}`).join("\n") || "  No free time between 9:00 and 18:00"}`,
+    );
+  });
+
+  jsonOption(
+    accountOption(cal.command("retry").description("resend calendar changes that failed")),
+  ).action(async (opts: ReadOptions) => {
+    opts = { ...cal.opts(), ...opts };
+    const accounts = scopeAccounts((await session()).accounts, opts.account);
+    const results = [];
+    for (const account of accounts)
+      results.push({ account: account.email, ...(await dispatch("retryCalendarWrites", { account_id: account._id })) });
+    console.log(
+      opts.json
+        ? JSON.stringify(results, null, 2)
+        : results.map((r) => `${r.account}: ${r.retried} retried`).join("\n"),
+    );
+  });
 }
