@@ -4,7 +4,8 @@ import { hashToken } from "../lib/auth";
 import { enqueueOutbound, schedulePump } from "../lib/outbound";
 import { hasCalendarScope } from "../gmail/oauth";
 import { EventWrite, conferenceUrl } from "./api";
-import { scheduleReconcile } from "./sync";
+import { WINDOW_FUTURE_MS, WINDOW_PAST_MS, scheduleReconcile } from "./sync";
+import { expandSeries, parseRule, ruleLine, validTimeZone } from "./recurrence";
 import { internal } from "../_generated/api";
 
 type Ctx = Pick<MutationCtx, "db" | "scheduler">;
@@ -16,9 +17,11 @@ export function writable(calendar: Doc<"calendars">) {
 
 // An occurrence of a repeating event (recurring_event_id set) is its own row
 // with its own Google id, and patching or deleting that id changes only that
-// occurrence. The series master (recurring) is never synced as a row.
-export function canEdit(event: Doc<"events">, calendar: Doc<"calendars">) {
-  return writable(calendar) && !event.recurring &&
+// occurrence. The series master (recurring) is never synced as a row; one
+// exists only for a series created or deleted here, so its outbound write has
+// a row to target, and only those writes (series = true) may touch it.
+export function canEdit(event: Doc<"events">, calendar: Doc<"calendars">, series = false) {
+  return writable(calendar) && (series || !event.recurring) &&
     (event.organizer?.self === true || event.organizer?.email === calendar.google_id);
 }
 
@@ -118,7 +121,16 @@ export async function createEvent(ctx: Ctx, { account }: { account: Doc<"account
   if (!writable(calendar)) throw new Error("Calendar is read-only");
   const clientId = boundedText(args?.client_id, "client_id", 200, true);
   const input = validateEvent(args);
-  const fingerprint = await hashToken(JSON.stringify({ ...input, description: input.description ?? "", location: input.location ?? "", attendees: [...(input.attendees ?? [])].sort() }));
+  const lines = args?.recurrence === undefined ? [] : Array.isArray(args.recurrence) ? args.recurrence : [args.recurrence];
+  if (lines.length > 1 || lines.some((l: unknown) => typeof l !== "string")) throw new Error("Give one repeat rule");
+  const rule = lines.length ? parseRule(lines[0], input.all_day) : undefined;
+  const series = rule && {
+    recurrence: [ruleLine(rule, input.all_day)],
+    ...(input.all_day ? {} : { time_zone: validTimeZone(args.time_zone) }),
+  };
+  const now = Date.now();
+  const occurrences = rule ? expandSeries({ ...input, ...series }, rule, now - WINDOW_PAST_MS, now + WINDOW_FUTURE_MS) : [];
+  const fingerprint = await hashToken(JSON.stringify({ ...input, ...series, description: input.description ?? "", location: input.location ?? "", attendees: [...(input.attendees ?? [])].sort() }));
   const existing = await ctx.db.query("events").withIndex("by_account_client", q =>
     q.eq("account_id", account._id).eq("client_id", clientId)).unique();
   if (existing) {
@@ -127,14 +139,27 @@ export async function createEvent(ctx: Ctx, { account }: { account: Doc<"account
     return { event_id: existing._id, google_id: existing.google_id, client_id: clientId };
   }
   const googleId = await hashToken(`${account._id}:${calendar.google_id}:${clientId}`);
-  const id = await ctx.db.insert("events", {
-    ...input, attendees: (input.attendees ?? []).map(email => ({ email, response_status: "needsAction" })),
-    account_id: account._id, calendar_google_id: calendar.google_id, google_id: googleId,
-    client_id: clientId, create_fingerprint: fingerprint, organizer: { email: calendar.google_id, self: true }, status: "confirmed",
+  const shared = {
+    summary: input.summary, description: input.description, location: input.location, all_day: input.all_day,
+    attendees: (input.attendees ?? []).map(email => ({ email, response_status: "needsAction" })),
+    account_id: account._id, calendar_google_id: calendar.google_id,
+    organizer: { email: calendar.google_id, self: true }, status: "confirmed" as const,
     conference_url: conferenceUrl({ id: googleId, location: input.location, description: input.description }),
-    updated_at: Date.now(),
+  };
+  const id = await ctx.db.insert("events", {
+    ...shared, start: input.start, end: input.end, google_id: googleId,
+    client_id: clientId, create_fingerprint: fingerprint, recurring: rule ? true : undefined,
+    updated_at: now,
   });
-  await queue(ctx, account, (await ctx.db.get(id))!, { op: "insert", client_id: clientId, input });
+  // Each occurrence under the id Google will give it, so sync updates these
+  // rows in place; a full sync drops any Google does not return.
+  for (const o of occurrences) {
+    await ctx.db.insert("events", {
+      ...shared, start: o.start, end: o.end, google_id: `${googleId}_${o.id_suffix}`,
+      recurring_event_id: googleId, local_written_at: now, updated_at: now,
+    });
+  }
+  await queue(ctx, account, (await ctx.db.get(id))!, { op: "insert", client_id: clientId, input: { ...input, ...series } });
   return { event_id: id, google_id: googleId, client_id: clientId };
 }
 
@@ -166,8 +191,29 @@ export async function updateEvent(ctx: Ctx, { account }: { account: Doc<"account
   return { event_id: event._id, updated: true };
 }
 
+async function deleteSeries(ctx: Ctx, account: Doc<"accounts">, calendar: Doc<"calendars">, event: Doc<"events">) {
+  const seriesId = event.recurring ? event.google_id : event.recurring_event_id;
+  if (!seriesId) throw new Error("This event does not repeat; delete it without series");
+  let master = await eventFor(ctx, account._id, calendar.google_id, seriesId);
+  if (!master) {
+    const { _id, _creationTime, recurring_event_id, client_id, create_fingerprint, pending_outbound, write_error, ...rest } = event;
+    master = (await ctx.db.get(await ctx.db.insert("events", { ...rest, google_id: seriesId, recurring: true, updated_at: Date.now() })))!;
+  }
+  if (!canEdit(master, calendar, true)) throw new Error("Only the organizer can delete a series in a writable calendar");
+  const occurrences = await ctx.db.query("events").withIndex("by_account_google", q =>
+    q.eq("account_id", account._id).eq("calendar_google_id", calendar.google_id).gt("google_id", `${seriesId}_`).lt("google_id", `${seriesId}_\uffff`)).collect();
+  const live = occurrences.filter(row => !row.deleted);
+  if (master.deleted && !live.length) return { deleted: true, occurrences: 0 };
+  for (const row of live) await ctx.db.patch(row._id, { deleted: true, updated_at: Date.now() });
+  await supersedeFailedWrites(ctx, account, master, "delete");
+  await ctx.db.patch(master._id, { deleted: true });
+  await queue(ctx, account, master, { op: "delete", google_id: seriesId, series: true });
+  return { deleted: true, occurrences: live.length };
+}
+
 export async function deleteEvent(ctx: Ctx, { account }: { account: Doc<"accounts"> }, args: any) {
   const { calendar, event } = await target(ctx, account, args);
+  if (args.series === true) return await deleteSeries(ctx, account, calendar, event);
   if (!canEdit(event, calendar)) throw new Error("Only the organizer can delete an event in a writable calendar");
   if (event.deleted) return { deleted: true };
   await supersedeFailedWrites(ctx, account, event, "delete");

@@ -115,3 +115,18 @@ test("calendar free and retry", async () => {
   expect(Array.isArray(await run(["cal", "free", "tomorrow", "--json"]))).toBe(true);
   expect(await run(["cal", "retry", "--json"])).toHaveLength(2);
 });
+
+test("calendar add --repeat sends one rule and this computer's zone; rm --series asks for the series", async () => {
+  await run(["cal", "add", "Sitter", "--start", "2027-01-04T08:00", "--duration", "4h", "--repeat", "weekly", "--on", "mo,we", "--count", "6", "--from", "a@example.com", "--json"]);
+  expect(dispatched.at(-1)?.args).toMatchObject({
+    summary: "Sitter",
+    recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6"],
+    time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+  await run(["cal", "add", "Once", "--start", "tomorrow 9am", "--from", "a@example.com", "--json"]);
+  expect(dispatched.at(-1)?.args.recurrence).toBeUndefined();
+  events[0] = { ...events[0], recurring_event_id: "series", organizer: { email: "work", self: true } } as any;
+  await run(["cal", "rm", "e-a", "--series", "--json"]);
+  expect(dispatched.at(-1)).toMatchObject({ action: "deleteEvent", args: { series: true } });
+  await expect(run(["cal", "rm", "e-b", "--series"])).rejects.toThrow("does not repeat");
+});

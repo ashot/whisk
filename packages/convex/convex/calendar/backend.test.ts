@@ -848,3 +848,92 @@ describe("calendar writes after a refused write", () => {
     expect((await claim(f))!.payload.op).toBe("delete");
   });
 });
+
+describe("repeating events", () => {
+  const nextMonday9 = () => {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7));
+    d.setUTCHours(14, 0, 0, 0);
+    return d.getTime();
+  };
+  const series = (f: Awaited<ReturnType<typeof fixture>>, args: Record<string, unknown> = {}) => {
+    const start = nextMonday9();
+    return create(f, { summary: "Sitter", start, end: start + 3 * 3600000, recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6"], time_zone: "UTC", ...args });
+  };
+  const live = async (t: Harness) => (await rows(t, "events")).filter(e => !e.deleted);
+
+  test("a new series writes its occurrences locally and sends Google the rule and zone", async () => {
+    const f = await fixture("gmail");
+    const made = await series(f);
+    const all = await live(f.t);
+    const master = all.find(e => e._id === made.event_id)!;
+    const occurrences = all.filter(e => e.recurring_event_id === made.google_id);
+    expect(master.recurring).toBe(true);
+    expect(occurrences).toHaveLength(6);
+    expect(occurrences[0].google_id).toBe(`${made.google_id}_${new Date(master.start).toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`);
+    expect(occurrences.every(o => o.end - o.start === 3 * 3600000 && o.summary === "Sitter")).toBe(true);
+    const read = await f.t.query(api.calendar.read.listEvents, { token: f.token });
+    expect(read.rows.find((r: any) => r._id === made.event_id).deleted).toBe(true);
+    expect(read.rows.filter((r: any) => !r.deleted)).toHaveLength(6);
+    expect((await series(f, { client_id: (await queueRows(f.t))[0].payload.client_id })).event_id).toBe(made.event_id);
+    expect((await live(f.t)).filter(e => e.recurring_event_id === made.google_id)).toHaveLength(6);
+
+    const sent: any[] = [];
+    globalThis.fetch = (async (_url, init) => {
+      const body = JSON.parse(init!.body as string);
+      sent.push(body);
+      return Response.json({ ...googleEvent(body.id, "Sitter"), start: body.start, end: body.end, recurrence: body.recurrence });
+    }) as typeof fetch;
+    expect((await f.t.action(internal.gmail.pump.pump, { accountId: f.accountId })).processed).toBe(1);
+    expect(sent[0]).toMatchObject({ id: made.google_id, recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6"], start: { timeZone: "UTC" }, end: { timeZone: "UTC" } });
+    expect((await event(f.t, made.event_id)).pending_outbound).toBeUndefined();
+  });
+
+  test("rules are validated before anything is written", async () => {
+    const f = await fixture();
+    await expect(series(f, { recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=TU"] })).rejects.toThrow("first occurrence");
+    await expect(series(f, { time_zone: undefined })).rejects.toThrow("time zone");
+    await expect(series(f, { recurrence: ["RRULE:FREQ=DAILY", "RRULE:FREQ=WEEKLY"] })).rejects.toThrow("one repeat rule");
+    expect(await rows(f.t, "events")).toHaveLength(0);
+    expect(await queueRows(f.t)).toHaveLength(0);
+  });
+
+  test("deleting with series removes every occurrence and deletes the series at Google", async () => {
+    const f = await fixture("gmail");
+    const made = await series(f);
+    const one = (await live(f.t)).find(e => e.recurring_event_id === made.google_id)!;
+    await dispatch(f, "updateEvent", { google_id: one.google_id, patch: { summary: "Sitter (late)" } });
+    expect(await dispatch(f, "deleteEvent", { google_id: one.google_id, series: true })).toMatchObject({ deleted: true, occurrences: 6 });
+    expect(await live(f.t)).toHaveLength(0);
+    const deletes = (await queueRows(f.t)).filter(r => r.payload.op === "delete");
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0].payload).toMatchObject({ google_id: made.google_id, series: true });
+    expect(await dispatch(f, "deleteEvent", { google_id: made.google_id, series: true })).toMatchObject({ deleted: true, occurrences: 0 });
+    expect((await queueRows(f.t)).filter(r => r.payload.op === "delete")).toHaveLength(1);
+    await expect(dispatch(f, "deleteEvent", { google_id: made.google_id })).rejects.toThrow("organizer");
+  });
+
+  test("a series made in Google is deleted through a stand-in series row", async () => {
+    const f = await fixture("gmail");
+    const ids = await f.t.run(async ctx => Promise.all([0, 1].map(i => ctx.db.insert("events", {
+      account_id: f.accountId, calendar_google_id: "me@example.org", google_id: `remote_2027010${i + 4}T140000Z`,
+      recurring_event_id: "remote", summary: "Class", start: Date.now() + (i + 1) * 86400000, end: Date.now() + (i + 1) * 86400000 + 3600000,
+      all_day: false, status: "confirmed" as const, attendees: [], organizer: { email: "me@example.org", self: true }, updated_at: Date.now(),
+    }))));
+    await dispatch(f, "deleteEvent", { google_id: "remote_20270104T140000Z", series: true });
+    expect((await Promise.all(ids.map(id => event(f.t, id)))).every(e => e.deleted)).toBe(true);
+    const stand = (await rows(f.t, "events")).find(e => e.google_id === "remote")!;
+    expect(stand).toMatchObject({ recurring: true, deleted: true });
+    let url = "";
+    globalThis.fetch = (async (u, init) => { url = `${init?.method} ${u}`; return new Response(null, { status: 204 }); }) as typeof fetch;
+    await f.t.action(internal.gmail.pump.pump, { accountId: f.accountId });
+    expect(url).toMatch(/^DELETE .*\/events\/remote/);
+    await expect(dispatch(f, "deleteEvent", { google_id: ids[0], series: true })).rejects.toThrow();
+  });
+
+  test("a one-off event refuses a series delete", async () => {
+    const f = await fixture();
+    const made = await create(f);
+    await expect(dispatch(f, "deleteEvent", { google_id: made.google_id, series: true })).rejects.toThrow("does not repeat");
+  });
+});
