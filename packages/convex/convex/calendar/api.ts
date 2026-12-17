@@ -280,6 +280,10 @@ export type EventWrite = {
   all_day: boolean;
   /** Guest addresses. Google sends the invitations. */
   attendees?: string[];
+  /** One RRULE line, for a new series only (recurrence.ts). */
+  recurrence?: string[];
+  /** IANA zone a timed series repeats in; Google requires it. */
+  time_zone?: string;
 };
 
 /** The body events.insert / events.patch take, from our own field names. */
@@ -293,13 +297,15 @@ export function toGoogleEventBody(input: Partial<EventWrite>): Record<string, un
       body.start = { date: utcMidnightToDate(input.start) };
       body.end = { date: utcMidnightToDate(input.end) };
     } else {
-      body.start = { dateTime: new Date(input.start).toISOString() };
-      body.end = { dateTime: new Date(input.end).toISOString() };
+      const zone = input.time_zone ? { timeZone: input.time_zone } : {};
+      body.start = { dateTime: new Date(input.start).toISOString(), ...zone };
+      body.end = { dateTime: new Date(input.end).toISOString(), ...zone };
     }
   }
   if (input.attendees !== undefined) {
     body.attendees = input.attendees.map((email) => ({ email }));
   }
+  if (input.recurrence?.length) body.recurrence = input.recurrence;
   return body;
 }
 

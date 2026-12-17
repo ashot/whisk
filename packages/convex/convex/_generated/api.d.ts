@@ -29,6 +29,7 @@ import type * as calendar_api from "../calendar/api.js";
 import type * as calendar_demo from "../calendar/demo.js";
 import type * as calendar_outbound from "../calendar/outbound.js";
 import type * as calendar_read from "../calendar/read.js";
+import type * as calendar_recurrence from "../calendar/recurrence.js";
 import type * as calendar_sync from "../calendar/sync.js";
 import type * as calendar_write from "../calendar/write.js";
 import type * as clusters from "../clusters.js";
@@ -98,6 +99,7 @@ declare const fullApi: ApiFromModules<{
   "calendar/demo": typeof calendar_demo;
   "calendar/outbound": typeof calendar_outbound;
   "calendar/read": typeof calendar_read;
+  "calendar/recurrence": typeof calendar_recurrence;
   "calendar/sync": typeof calendar_sync;
   "calendar/write": typeof calendar_write;
   clusters: typeof clusters;

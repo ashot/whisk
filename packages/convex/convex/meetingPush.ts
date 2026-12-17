@@ -68,7 +68,7 @@ export const claimDue = internalMutation({
       const wall = wallClock(new Date(now), phones.find((p) => p.time_zone)?.time_zone);
       const messages: PushMessage[] = [];
       const due = upcomingMeetings(
-        events as unknown as CalendarEvent[],
+        events.filter((e) => !e.recurring) as unknown as CalendarEvent[],
         calendars as unknown as Calendar[],
         accounts.map((a) => a._id),
         calendarPrefs,

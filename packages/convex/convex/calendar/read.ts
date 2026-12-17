@@ -50,7 +50,9 @@ export const listEvents = query({
           range: (q, from) => q.eq("account_id", account._id).gt("updated_at", from),
           since: from,
           limit: take,
-          project: (row) => row,
+          // A series row exists only to carry a write made here; readers get
+          // its occurrences, so it reads as deleted.
+          project: (row) => (row.recurring ? { ...row, deleted: true } : row),
         }),
       );
     }

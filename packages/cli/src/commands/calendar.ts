@@ -25,6 +25,7 @@ import {
   eventPatch,
   findEvent,
   pickCalendar,
+  repeatRule,
   rsvpResponse,
   type EditOptions,
   type EventOptions,
@@ -160,7 +161,7 @@ function describe(event: CalendarEvent, loaded: Loaded): string {
     event.organizer
       ? `Organizer: ${event.organizer.name ? `${event.organizer.name} <${event.organizer.email}>` : event.organizer.email}${event.organizer.self ? " (you)" : ""}`
       : "",
-    event.recurring || event.recurring_event_id ? "Repeats (edit the series in Google Calendar)" : "",
+    event.recurring || event.recurring_event_id ? "Repeats · edit and rm change this one; rm --series removes them all" : "",
     event.attendees.length
       ? `Guests:\n${event.attendees
           .map(
@@ -198,7 +199,8 @@ export function registerCalendar(program: Command) {
       `
 With no command, today's events. Times are local; flags before the command apply to it.
 Event ids are the ids the timeline prints. One that is in two accounts needs --account.
-Edit and rm work on events you organize (not repeating ones); rsvp answers invitations.
+Edit and rm work on events you organize, one occurrence at a time for a series; rm --series removes it all.
+Rsvp answers invitations.
 
 Examples:
   whisk cal week
@@ -206,9 +208,12 @@ Examples:
   whisk cal free tomorrow
   whisk cal add "Sync" --start "tue 2pm" --duration 45m --guests ada@x.org
   whisk cal add "Away" --start 2026-10-01 --end 2026-10-03 --all-day
+  whisk cal add "Sitter" --start "mon 8am" --duration 4h --repeat weekly --on mo,we,fr --until 2027-05-29
+  whisk cal add "Rent" --start 2027-01-01 --all-day --repeat monthly
   whisk cal edit <id> --start "wed 3pm" --add-guests bo@x.org
   whisk cal rsvp <id> maybe
-  whisk cal rm <id> --yes`,
+  whisk cal rm <id> --yes
+  whisk cal rm <id> --series`,
     );
   const rangeOptions = (cmd: Command) =>
     jsonOption(accountOption(cmd))
@@ -266,6 +271,12 @@ Examples:
     )
     .option("--location <text>")
     .option("--notes <text>")
+    .option("--repeat <how>", "daily, weekdays, weekly, monthly or yearly")
+    .option("--every <n>", "every n days/weeks/months/years (default 1)")
+    .option("--on <days>", "weekly on these days: mo,we,fr; the start must be one of them")
+    .option("--until <day>", "last day it repeats, inclusive")
+    .option("--count <n>", "how many times in all")
+    .option("--rrule <rule>", "a raw rule instead: FREQ, INTERVAL, COUNT, UNTIL and weekly BYDAY")
     .option("--json")
     .action(
       async (
@@ -287,14 +298,18 @@ Examples:
           pickCalendar(calendars, account._id, opts.calendar),
           opts,
         );
+        const rule = repeatRule(opts, input);
         const result = await dispatch("createEvent", {
           ...input,
+          ...(rule
+            ? { recurrence: [rule], time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+            : {}),
           client_id: randomUUID(),
         });
         console.log(
           opts.json
             ? JSON.stringify(result, null, 2)
-            : `${queued(account)}\nid ${result.google_id}`,
+            : `${queued(account, rule ? "Series" : "Event")}\nid ${result.google_id}${rule ? `\nRepeats: ${rule.slice(6)}` : ""}`,
         );
       },
     );
@@ -328,9 +343,7 @@ Examples:
     const { event, calendar, account } = await target(id, opts);
     if (!editableEvent(event, calendar))
       throw new Error(
-        event.recurring || event.recurring_event_id
-          ? "Repeating events are edited in Google Calendar."
-          : "Only the organizer can change this event, on a writable calendar. whisk cal rsvp answers an invitation.",
+        "Only the organizer can change this event, on a writable calendar. whisk cal rsvp answers an invitation.",
       );
     const result = await dispatch("updateEvent", {
       account_id: event.account_id,
@@ -346,14 +359,17 @@ Examples:
       .command("rm <id>")
       .alias("delete")
       .description("delete an event you organize; guests get a cancellation")
+      .option("--series", "a repeating event: delete every occurrence, past and future")
       .option("--yes", "confirm when guests will be told it is cancelled")
       .option("--json"),
-  ).action(async (id: string, opts: ReadOptions & { yes?: boolean }) => {
+  ).action(async (id: string, opts: ReadOptions & { yes?: boolean; series?: boolean }) => {
     opts = { ...cal.opts(), ...opts };
     const { event, calendar, account } = await target(id, opts);
+    if (opts.series && !event.recurring_event_id)
+      throw new Error("That event does not repeat; drop --series.");
     if (!editableEvent(event, calendar))
       throw new Error(
-        "Only the organizer can delete this event (and not one that repeats). To leave someone else’s event: whisk cal rsvp <id> no",
+        "Only the organizer can delete this event. To leave someone else’s event: whisk cal rsvp <id> no",
       );
     const others = event.attendees.filter((a) => !a.self && !a.organizer);
     if (others.length && !opts.yes)
@@ -364,8 +380,15 @@ Examples:
       account_id: event.account_id,
       calendar_google_id: event.calendar_google_id,
       google_id: event.google_id,
+      ...(opts.series ? { series: true } : {}),
     });
-    console.log(opts.json ? JSON.stringify(result, null, 2) : queued(account, "Deletion"));
+    console.log(
+      opts.json
+        ? JSON.stringify(result, null, 2)
+        : opts.series
+          ? `${queued(account, "Series deletion")}\n${result.occurrences} occurrence${result.occurrences === 1 ? "" : "s"} removed here.`
+          : queued(account, "Deletion"),
+    );
   });
 
   accountOption(

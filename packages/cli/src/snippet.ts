@@ -126,9 +126,10 @@ whisk cal                          # today; whisk cal week; whisk cal list --fro
 whisk cal show <event-id>          # time, place, join link, guests and their answers, notes
 whisk cal free [day]               # open time between 9:00 and 18:00
 whisk cal add "Sync" --start "tue 2pm" --duration 45m --guests ada@x.org   # --from <account> with several; --all-day
-whisk cal edit <event-id> --start "wed 3pm" --add-guests bo@x.org          # organizer only; length kept unless --end/--duration
+whisk cal add "Sitter" --start "mon 8am" --duration 4h --repeat weekly --on mo,we,fr --until 2027-05-29   # daily|weekdays|weekly|monthly|yearly, --every, --count
+whisk cal edit <event-id> --start "wed 3pm" --add-guests bo@x.org          # organizer only; length kept; one occurrence of a series
 whisk cal rsvp <event-id> yes|maybe|no
-whisk cal rm <event-id> [--yes]    # --yes when guests will get a cancellation
+whisk cal rm <event-id> [--yes]    # --yes when guests will get a cancellation; --series deletes every occurrence
 whisk cal calendars; whisk cal retry   # sources and write access; resend changes that failed
 
 # Linking: when you mention a thread to the human, give them the link
@@ -148,7 +149,7 @@ export const MAIL_SNIPPET_DEF: SnippetDefinition = {
   detail:
     "Adds a ## Mail section describing the whisk command line: listing and reading " +
     "threads, Gmail search, sending and replying, triage verbs, snooze and follow-up, " +
-    "the calendar (timeline, free time, add, edit, RSVP, delete) and the AI helpers. " +
+    "the calendar (timeline, free time, add and repeat, edit, RSVP, delete) and the AI helpers. " +
     "Agents call it when a task touches email or the calendar; nothing runs on its own.",
   writesTo: "CLAUDE.md — a ## Mail section with the command reference",
   shipped: "2026-09-02",

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Calendar, CalendarEvent } from "@mail/shared/src/lib/calendarTypes";
-import { dayKey, eventInput, eventPatch, findEvent, pickCalendar, rsvpResponse } from "./calendar";
+import { dayKey, eventInput, eventPatch, findEvent, pickCalendar, repeatRule, rsvpResponse } from "./calendar";
 const calendar: Calendar = {
   _id: "c",
   account_id: "a",
@@ -177,4 +177,23 @@ test("rsvp answers, day keys and event lookup", () => {
   expect(findEvent([event], "e1")).toBe(event);
   expect(() => findEvent([event, { ...event, _id: "e2", account_id: "b" }], "g1")).toThrow("--account");
   expect(() => findEvent([event], "nope")).toThrow("No event");
+});
+
+test("repeat flags become one RRULE, checked against the start", () => {
+  const monday = { start: Date.parse("2026-12-21T09:00:00-05:00"), all_day: false };
+  expect(repeatRule({}, monday)).toBeUndefined();
+  expect(repeatRule({ repeat: "weekly" }, monday)).toBe("RRULE:FREQ=WEEKLY");
+  expect(repeatRule({ on: "mo,we,fri" }, monday)).toBe("RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR");
+  expect(repeatRule({ repeat: "weekdays", count: "10" }, monday)).toBe("RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=10");
+  expect(repeatRule({ repeat: "monthly", every: "2" }, monday)).toBe("RRULE:FREQ=MONTHLY;INTERVAL=2");
+  expect(repeatRule({ repeat: "daily", until: "2027-01-05" }, monday)).toBe("RRULE:FREQ=DAILY;UNTIL=20270106T045959Z");
+  expect(repeatRule({ repeat: "yearly", until: "2030-12-21" }, { start: Date.UTC(2026, 11, 21), all_day: true })).toBe("RRULE:FREQ=YEARLY;UNTIL=20301221");
+  expect(repeatRule({ rrule: "FREQ=DAILY;COUNT=3" }, monday)).toBe("RRULE:FREQ=DAILY;COUNT=3");
+  expect(() => repeatRule({ on: "tu" }, monday)).toThrow("start on one of the repeat days");
+  expect(() => repeatRule({ repeat: "hourly" }, monday)).toThrow("--repeat");
+  expect(() => repeatRule({ repeat: "monthly", on: "mo" }, monday)).toThrow("--on goes with");
+  expect(() => repeatRule({ repeat: "daily", until: "2026-12-01" }, monday)).toThrow("on or after the start");
+  expect(() => repeatRule({ repeat: "daily", until: "2027-01-01", count: "3" }, monday)).toThrow("not both");
+  expect(() => repeatRule({ rrule: "FREQ=DAILY", repeat: "daily" }, monday)).toThrow("--rrule alone");
+  expect(() => repeatRule({ repeat: "daily", every: "0" }, monday)).toThrow("--every");
 });
