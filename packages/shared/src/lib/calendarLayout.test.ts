@@ -139,7 +139,8 @@ test("eventsByDay buckets match eventsForDay per day on random events in two zon
       expect(some[day].map((e) => e._id)).toEqual(eventsForDay(events, day).map((e) => e._id));
   }
   process.env.TZ = "America/New_York";
-});
+  // The reference answer (eventsForDay once per day) is the slow side here.
+}, 30_000);
 
 test("a zero-length event shows as a point on the day it starts", () => {
   const point = make("point", at("14:00"), at("14:00"));

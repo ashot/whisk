@@ -90,3 +90,14 @@ test("event dialogs outrank mail compose and other overlays", () => {
   expect(press("Enter", "INPUT", true)).toBe(false);
   expect(fired).toEqual([]);
 });
+
+test("- and = step the timeline zoom, + too, never the mail list marks", () => {
+  expect(press("-")).toBe(true);
+  expect(press("=")).toBe(true);
+  expect(press("+")).toBe(true);
+  expect(fired).toEqual(["Zoom out", "Zoom in", "Zoom in"]);
+  mailStore.setState({ calendarDialogOpen: true });
+  expect(press("-")).toBe(false);
+  expect(press("=")).toBe(false);
+  expect(press("-", "INPUT")).toBe(false);
+});

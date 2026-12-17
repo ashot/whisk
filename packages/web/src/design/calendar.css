@@ -1,5 +1,13 @@
+.calendar-view,
+.calendar-dialog {
+  /* Secondary labels (times, totals, part names, hints): as quiet as they
+     can be while still reading at 4.5:1 on the weekend band and on a
+     tinted card. The theme's faint ink is lighter than that on paper. */
+  --calendar-ink-dim: color-mix(in srgb, var(--m-ink-muted) 80%, var(--m-ink-faint));
+}
 .calendar-view {
   --calendar-time-col: 78px;
+  --calendar-weekend: color-mix(in srgb, var(--m-ink) 3.5%, var(--m-bg));
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -138,15 +146,49 @@
 }
 .calendar-zone {
   margin-left: auto;
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
   white-space: nowrap;
 }
 .calendar-refresh {
+  /* A 24px target around an 11px word, without growing the row. */
+  padding-block: 5px;
+  margin-block: -5px;
   font-size: 11px;
   color: var(--m-ink-muted);
   text-decoration: underline;
   text-decoration-color: var(--m-rule-strong);
   text-underline-offset: 3px;
+}
+/* Timeline density: three icons in one quiet segmented control. */
+.calendar-zoom {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  gap: 1px;
+  border: 1px solid var(--m-rule);
+  border-radius: 6px;
+}
+.calendar-zoom > button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--m-ink-faint);
+}
+.calendar-view .calendar-zoom svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+}
+.calendar-zoom > button.is-selected {
+  background: var(--m-bg-raised);
+  color: var(--m-ink);
+  box-shadow: 0 0 0 1px var(--m-rule-strong);
+}
+.calendar-zoom > button:focus-visible {
+  outline: 2px solid var(--m-accent);
+  outline-offset: 1px;
 }
 .calendar-sources {
   position: relative;
@@ -165,6 +207,29 @@
   font-size: 12px;
   white-space: nowrap;
 }
+/* When the chips run longer than the toolbar, they fade out at its edge
+   instead of running under the controls beside them. The hidden count and
+   the chevron stay outside the fade, so the row always says it opens. */
+.calendar-sources summary {
+  max-width: 100%;
+}
+.calendar-source-chips {
+  /* The fade covers only this end padding, so chips that fit stay crisp
+     and only chips that run into it fade. */
+  --chips-fade: 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  padding-inline-end: var(--chips-fade);
+  margin-inline-end: calc(var(--chips-fade) * -1 + 2px);
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--chips-fade)), transparent);
+}
+.calendar-source-hidden,
+.calendar-sources .calendar-chevron {
+  flex-shrink: 0;
+}
 .calendar-sources summary::-webkit-details-marker {
   display: none;
 }
@@ -177,7 +242,7 @@
   background: var(--m-bg-sunken);
 }
 .calendar-source-hidden {
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
 }
 .calendar-sources .calendar-chevron {
   width: 15px;
@@ -245,7 +310,7 @@
   overflow-wrap: anywhere;
 }
 .calendar-source-menu label > small {
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
   font-size: 11px;
 }
 .calendar-source-menu input,
@@ -298,6 +363,121 @@
 .calendar-toolbar > .calendar-sync-issue > .calendar-dot {
   --calendar-color: var(--m-danger);
 }
+/* Two weeks at a glance under the toolbar: a date and a bar of when the
+   day is booked, morning at its left and late night at its right. Weekends
+   share the feed's band, today takes the accent, and a rule under the days
+   tracks what the feed shows. */
+.calendar-overview {
+  display: flex;
+  gap: 12px;
+  width: min(100%, 1040px);
+  margin-inline: auto;
+  padding: 0 32px 10px;
+}
+.calendar-overview-week {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.calendar-overview-day {
+  --overview-surface: var(--m-bg);
+  position: relative;
+  display: grid;
+  flex: 1 1 0;
+  justify-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 5px 0 8px;
+  border-radius: 6px;
+  color: var(--m-ink);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+.calendar-overview-weekday {
+  position: relative;
+  font: 500 10px/1 var(--font-ui);
+  letter-spacing: 0.02em;
+  color: var(--calendar-ink-dim);
+}
+.calendar-overview-date {
+  position: relative;
+  font: 500 15px/1 var(--font-read);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.calendar-overview-all-day {
+  position: absolute;
+  top: 1px;
+  right: -7px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--m-ink-faint);
+}
+.calendar-overview-bar {
+  position: relative;
+  width: calc(100% - 14px);
+  max-width: 56px;
+  height: 4px;
+  margin-top: 1px;
+  border-radius: 2px;
+  background: var(--m-rule);
+  overflow: hidden;
+}
+.calendar-overview-bar > i {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  background: var(--m-ink-muted);
+}
+.calendar-overview-bar > b {
+  position: absolute;
+  inset-block: 0;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: var(--overview-surface);
+}
+.calendar-overview-day.is-weekend {
+  --overview-surface: var(--calendar-weekend);
+  border-radius: 0;
+  background: var(--overview-surface);
+}
+.calendar-overview-day:not(.is-weekend) + .is-weekend {
+  border-radius: 6px 0 0 6px;
+}
+.calendar-overview-day.is-weekend:last-child {
+  border-radius: 0 6px 6px 0;
+}
+.calendar-overview-day.is-past .calendar-overview-date {
+  color: var(--m-ink-muted);
+}
+.calendar-overview-day.is-past .calendar-overview-bar > i {
+  background: var(--m-ink-faint);
+}
+.calendar-overview-day.is-today .calendar-overview-weekday,
+.calendar-overview-day.is-today .calendar-overview-date {
+  color: var(--m-accent);
+  font-weight: 600;
+}
+.calendar-overview-day.is-today .calendar-overview-bar > i {
+  background: var(--m-accent);
+}
+.calendar-overview-day.is-in-view::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--m-ink-muted);
+}
+.calendar-overview-day:focus-visible {
+  outline: 2px solid var(--m-accent);
+  outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .calendar-overview-day:not(:disabled):hover {
+    --overview-surface: var(--m-bg-hover);
+    background: var(--overview-surface);
+  }
+}
 .calendar-feed {
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -314,25 +494,61 @@
   font: 500 22px var(--font-read);
   letter-spacing: -0.015em;
 }
-.calendar-month + .calendar-day {
+.calendar-month + .calendar-day,
+.calendar-week + .calendar-day {
   border-top: 0;
+}
+/* A week line: which week, its dates, and its busy total. */
+.calendar-week {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 26px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--m-rule);
+  font: 400 12.5px/1.3 var(--font-ui);
+  color: var(--m-ink-muted);
+}
+.calendar-feed > .calendar-week:first-child {
+  margin-top: 16px;
+}
+.calendar-week-name {
+  color: var(--m-ink);
+  font-weight: 600;
+}
+.calendar-week-busy {
+  margin-left: auto;
+  color: var(--calendar-ink-dim);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+/* A month that starts with a week shares one rule: the month name, then
+   the week line under it. */
+.calendar-month:has(+ .calendar-week) {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.calendar-month + .calendar-week {
+  margin-top: 6px;
+  border-bottom-color: var(--m-rule-strong);
 }
 .calendar-day.is-quiet {
   padding-block: 12px;
 }
 .calendar-day.is-quiet .calendar-day-heading {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 8px;
   position: static;
-  white-space: nowrap;
 }
 .calendar-day.is-quiet .calendar-day-heading > strong {
   font-size: 18px;
   color: var(--m-ink-muted);
+  white-space: nowrap;
 }
 .calendar-day.is-quiet .calendar-day-heading > span {
-  display: none;
+  margin-top: 3px;
+  white-space: nowrap;
+}
+.calendar-day.is-quiet .calendar-gap-free {
+  color: var(--calendar-ink-dim);
 }
 .calendar-day {
   display: grid;
@@ -342,6 +558,21 @@
 }
 .calendar-day + .calendar-day {
   border-top: 1px solid var(--m-rule);
+}
+/* Saturday and Sunday sit on a soft band the width of the feed, so a
+   weekend reads as one stretch at the end of its week. The border image
+   paints past the section's edges without changing its layout, and the
+   feed's scroll box clips it. */
+.calendar-day:not(.is-weekend) + .calendar-day.is-weekend {
+  border-top-color: transparent;
+}
+.calendar-day {
+  /* What sits under the day's rows, for marks that cut through a line. */
+  --calendar-surface: var(--m-bg);
+}
+.calendar-day.is-weekend {
+  --calendar-surface: var(--calendar-weekend);
+  border-image: conic-gradient(var(--calendar-weekend) 0 0) fill 0 / / 0 100vw;
 }
 .calendar-day-heading {
   display: flex;
@@ -364,13 +595,10 @@
 }
 .calendar-day-heading > small {
   margin-top: 10px;
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-.calendar-day.is-weekend .calendar-day-heading > span {
-  color: var(--m-ink-faint);
 }
 .calendar-day.is-past .calendar-day-heading {
   color: var(--m-ink-muted);
@@ -387,15 +615,27 @@
   flex-direction: column;
   gap: 5px;
   min-width: 0;
+  container-type: inline-size;
 }
 .calendar-event {
-  --tint: color-mix(in srgb, var(--calendar-color) 9%, var(--m-bg));
+  --tint: color-mix(in srgb, var(--calendar-color) 9%, var(--calendar-surface, var(--m-bg)));
   display: flex;
   align-items: center;
   position: relative;
   border-radius: 6px;
   background: var(--tint);
   box-shadow: inset 3px 0 0 var(--calendar-color);
+  /* A hairline in the calendar's color, so a pale calendar's card still
+     separates from the weekend band or the page under it. */
+  outline: 1px solid color-mix(in srgb, var(--calendar-color) 20%, transparent);
+  outline-offset: -1px;
+}
+.calendar-event.is-past {
+  outline-color: color-mix(in srgb, var(--calendar-color) 12%, transparent);
+}
+.calendar-event.is-unanswered,
+.calendar-event.is-declined {
+  outline: none;
 }
 .calendar-event::after {
   content: "";
@@ -430,7 +670,7 @@
   white-space: nowrap;
 }
 .calendar-event-time > small {
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
   font-size: 11px;
 }
 .calendar-event-content {
@@ -479,7 +719,7 @@
   padding-block: 7px;
 }
 .calendar-event.is-all-day {
-  --tint: color-mix(in srgb, var(--calendar-color) 16%, var(--m-bg));
+  --tint: color-mix(in srgb, var(--calendar-color) 16%, var(--calendar-surface, var(--m-bg)));
 }
 .calendar-event.is-all-day .calendar-event-meta {
   display: none;
@@ -487,8 +727,68 @@
 .calendar-event.is-all-day .calendar-event-time {
   color: var(--m-ink-muted);
 }
+/* A multi-day all-day event: which day of it this is, drawn as segments,
+   and its dates. Days after the first are lighter and lose the corner they
+   continue from, so the trip reads as one thing carried down the days. */
+.calendar-span {
+  display: flex;
+  gap: 2px;
+  width: 44px;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 2px;
+}
+.calendar-span > i {
+  flex: 1;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--calendar-color) 28%, transparent);
+}
+.calendar-span > i.is-done {
+  background: color-mix(in srgb, var(--calendar-color) 55%, transparent);
+}
+.calendar-span > i.is-day {
+  background: var(--calendar-color);
+}
+.calendar-span.is-bar {
+  background: color-mix(in srgb, var(--calendar-color) 28%, transparent);
+}
+.calendar-span.is-bar > i {
+  flex: none;
+  background: var(--calendar-color);
+}
+.calendar-event-span {
+  display: block;
+  margin-top: 1px;
+  color: var(--m-ink-muted);
+  font-size: 11.5px;
+}
+.calendar-event.is-continued {
+  --tint: color-mix(in srgb, var(--calendar-color) 8%, var(--calendar-surface, var(--m-bg)));
+}
+.calendar-event.is-continued .calendar-event-open {
+  min-height: 0;
+  padding-block: 7px;
+}
+.calendar-event.is-continued .calendar-event-content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+.calendar-event.is-continued .calendar-event-title {
+  color: var(--m-ink-muted);
+  font-weight: 500;
+}
+.calendar-event.is-continued,
+.calendar-event.is-continued .calendar-event-open {
+  border-top-left-radius: 0;
+}
+.calendar-event.is-continuing,
+.calendar-event.is-continuing .calendar-event-open {
+  border-bottom-left-radius: 0;
+}
 .calendar-event.is-past {
-  --tint: color-mix(in srgb, var(--calendar-color) 4%, var(--m-bg));
+  --tint: color-mix(in srgb, var(--calendar-color) 4%, var(--calendar-surface, var(--m-bg)));
   box-shadow: inset 3px 0 0 color-mix(in srgb, var(--calendar-color) 40%, var(--m-bg));
 }
 .calendar-event.is-past .calendar-event-title,
@@ -505,7 +805,7 @@
   background: repeating-linear-gradient(
     -45deg,
     var(--tint) 0 7px,
-    color-mix(in srgb, var(--calendar-color) 3%, var(--m-bg)) 7px 14px
+    color-mix(in srgb, var(--calendar-color) var(--calendar-stripe, 3%), var(--calendar-surface, var(--m-bg))) 7px 14px
   );
 }
 .calendar-event.is-declined {
@@ -520,7 +820,20 @@
   text-decoration-color: var(--m-ink-faint);
 }
 .calendar-event.is-live {
-  --tint: color-mix(in srgb, var(--calendar-color) 15%, var(--m-bg));
+  --tint: color-mix(in srgb, var(--calendar-color) 15%, var(--calendar-surface, var(--m-bg)));
+}
+/* A card's fill sits a shade off the page, so its quiet text is one step
+   stronger than the page's; the stronger fill of an all-day or running
+   event takes one step more. */
+.calendar-event {
+  --calendar-ink-dim: var(--m-ink-muted);
+}
+.calendar-event:is(.is-live, .is-all-day) {
+  --calendar-ink-dim: color-mix(in srgb, var(--m-ink-muted) 75%, var(--m-ink));
+}
+.calendar-event:is(.is-live, .is-all-day) :is(.calendar-event-meta, .calendar-event-span),
+.calendar-event.is-all-day .calendar-event-time {
+  color: var(--calendar-ink-dim);
 }
 .calendar-inline-join {
   flex-shrink: 0;
@@ -565,14 +878,14 @@
 }
 .calendar-gap {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   position: relative;
   width: 100%;
-  /* Open time takes room in proportion to its length: 15 minutes is a
-     sliver, a free afternoon is a visible stretch. */
-  min-height: clamp(28px, var(--minutes, 0) * 0.26px, 104px);
-  padding: 7px 14px 7px 16px;
-  color: var(--m-ink-faint);
+  /* One quiet line however long the free time is: its length is in the
+     words, so a free afternoon does not open a hole in the day. */
+  min-height: var(--calendar-gap-height, 28px);
+  padding: 4px 14px 4px 16px;
+  color: var(--calendar-ink-dim);
   border-radius: 6px;
   font-size: 12px;
   text-align: left;
@@ -581,12 +894,12 @@
   content: "";
   position: absolute;
   left: 1px;
-  top: 4px;
-  bottom: 4px;
+  top: 6px;
+  bottom: 6px;
   border-left: 1.5px dashed var(--m-rule-strong);
 }
 .calendar-gap .calendar-event-time {
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
 }
 .calendar-gap-free {
   flex: 1;
@@ -604,9 +917,132 @@
 .calendar-gap:focus-visible > .calendar-gap-add {
   opacity: 1;
 }
+/* The timed part of a day: a thin spine down the left marks where the
+   day's parts begin and which events run at the same time. */
+.calendar-timed {
+  --spine-x: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  position: relative;
+  min-width: 0;
+}
+.calendar-timed.has-spine {
+  padding-left: var(--calendar-spine-gutter, 16px);
+}
+.calendar-timed.has-spine::before {
+  content: "";
+  position: absolute;
+  left: var(--spine-x);
+  top: 4px;
+  bottom: 4px;
+  border-left: 1px solid var(--m-rule);
+}
+.calendar-timed > .calendar-event + .calendar-part,
+.calendar-timed > .calendar-overlap + .calendar-part,
+.calendar-timed > .calendar-gap + .calendar-part,
+.calendar-timed > .calendar-now-line + .calendar-part {
+  margin-top: 7px;
+}
+.calendar-part {
+  position: relative;
+  padding: 0 0 1px 2px;
+  color: var(--calendar-ink-dim);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+}
+.calendar-part::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: calc(var(--spine-x) - var(--calendar-spine-gutter, 16px) - 2.5px);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--m-bg);
+  box-shadow: inset 0 0 0 1.5px var(--m-ink-faint);
+}
+.calendar-part[data-part="early"]::before,
+.calendar-part[data-part="night"]::before {
+  background: var(--m-ink-faint);
+}
+.calendar-timed:not(.has-spine) > .calendar-part::before {
+  display: none;
+}
+/* Events that run at the same time: a bracket on the spine holds them, and
+   a long block they happen during stands beside them when there is room. */
+.calendar-overlap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  position: relative;
+}
+.calendar-overlap::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: calc(var(--spine-x) - var(--calendar-spine-gutter, 16px) - 1px);
+  width: 7px;
+  border: 1.5px solid var(--m-ink-faint);
+  border-right: 0;
+  border-radius: 3px 0 0 3px;
+  background: var(--m-bg);
+}
+.calendar-overlap-label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-left: 2px;
+  color: var(--calendar-ink-dim);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.calendar-overlap-label > span {
+  color: var(--m-ink-muted);
+  font-weight: 600;
+}
+.calendar-overlap-host,
+.calendar-overlap-during {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+/* Stacked, rows in a group keep their base height: the bracket already
+   says how long the block runs. */
+.calendar-overlap .calendar-event-open {
+  min-height: 56px;
+}
+/* Stacked, what happens during the long block sits under it, inset. */
+.calendar-overlap.has-host > .calendar-overlap-during {
+  padding-left: 10px;
+}
+@container (min-width: 640px) {
+  .calendar-overlap.has-host > .calendar-overlap-during {
+    padding-left: 0;
+  }
+  .calendar-overlap.has-host {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .calendar-overlap.has-host > .calendar-overlap-label {
+    grid-column: 1 / -1;
+  }
+  .calendar-overlap-host > .calendar-event {
+    flex: 1;
+    align-items: stretch;
+  }
+  .calendar-overlap-host .calendar-event-open {
+    align-items: flex-start;
+  }
+}
 .calendar-day-empty {
   padding: 7px 15px;
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
   font-size: 12px;
 }
 .calendar-empty {
@@ -684,7 +1120,7 @@
   flex-wrap: wrap;
   gap: 4px;
   padding: 22px 0 0 76px;
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
   font-size: 11px;
 }
 .calendar-range-note kbd {
@@ -771,7 +1207,7 @@
 }
 .calendar-dialog-source small {
   padding-left: 4px;
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
 }
 .calendar-form fieldset {
   display: flex;
@@ -794,7 +1230,7 @@
   box-shadow: 0 1px 0 var(--m-accent);
 }
 .calendar-title-input::placeholder {
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
 }
 .calendar-field {
   display: flex;
@@ -810,7 +1246,7 @@
 .calendar-field small {
   padding-left: 4px;
   font-weight: 400;
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
 }
 .calendar-field input,
 .calendar-field select,
@@ -839,7 +1275,7 @@
 }
 .calendar-field input::placeholder,
 .calendar-field textarea::placeholder {
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
 }
 .calendar-row {
   display: grid;
@@ -870,7 +1306,7 @@
 }
 .calendar-field-note {
   font-size: 11px;
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
 }
 .calendar-form-foot {
   display: flex;
@@ -883,7 +1319,7 @@
 }
 .calendar-form-foot > span {
   max-width: 290px;
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
   font-size: 11px;
 }
 .calendar-form-foot kbd {
@@ -1027,7 +1463,7 @@
   font: 500 12px var(--font-ui);
 }
 .calendar-detail-section h3 > span {
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
   font-weight: 400;
 }
 .calendar-detail-section p {
@@ -1069,7 +1505,7 @@
 }
 .calendar-guests small {
   margin-left: 8px;
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
   font-size: 11px;
 }
 .calendar-rsvp-mark {
@@ -1092,7 +1528,7 @@
   background: linear-gradient(90deg, var(--m-ok) 50%, transparent 50%);
 }
 .calendar-rsvp {
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
   font-size: 11px;
   white-space: nowrap;
 }
@@ -1104,7 +1540,7 @@
 }
 .calendar-detail-account {
   margin: 20px 0 14px;
-  color: var(--m-ink-faint);
+  color: var(--calendar-ink-dim);
   font-size: 11px;
   overflow-wrap: anywhere;
 }
@@ -1135,14 +1571,34 @@
   color-scheme: dark;
 }
 :root[data-theme="dark"] .calendar-event {
-  --tint: color-mix(in srgb, var(--calendar-color) 16%, var(--m-bg));
+  --tint: color-mix(in srgb, var(--calendar-color) 16%, var(--calendar-surface, var(--m-bg)));
 }
 :root[data-theme="dark"] .calendar-event.is-all-day,
 :root[data-theme="dark"] .calendar-event.is-live {
-  --tint: color-mix(in srgb, var(--calendar-color) 24%, var(--m-bg));
+  --tint: color-mix(in srgb, var(--calendar-color) 24%, var(--calendar-surface, var(--m-bg)));
+}
+:root[data-theme="dark"] .calendar-event.is-tentative {
+  /* Close to the fill, so the stripes stay a texture behind small text. */
+  --calendar-stripe: 8%;
 }
 :root[data-theme="dark"] .calendar-event.is-past {
-  --tint: color-mix(in srgb, var(--calendar-color) 7%, var(--m-bg));
+  --tint: color-mix(in srgb, var(--calendar-color) 7%, var(--calendar-surface, var(--m-bg)));
+}
+:root[data-theme="dark"] .calendar-event.is-continued {
+  --tint: color-mix(in srgb, var(--calendar-color) 14%, var(--calendar-surface, var(--m-bg)));
+}
+:root[data-theme="dark"] .calendar-view {
+  --calendar-weekend: color-mix(in srgb, var(--m-ink) 4.5%, var(--m-bg));
+}
+:root[data-theme="dark"] .calendar-event {
+  /* A pale calendar's card is lighter than the page here. */
+  --calendar-ink-dim: color-mix(in srgb, var(--m-ink-muted) 70%, var(--m-ink));
+}
+:root[data-theme="dark"] .calendar-event:not(.is-past) :is(.calendar-event-meta, .calendar-event-span) {
+  color: var(--calendar-ink-dim);
+}
+:root[data-theme="dark"] .calendar-event-error {
+  color: color-mix(in srgb, var(--m-danger) 75%, var(--m-ink));
 }
 @media (hover: hover) and (pointer: fine) {
   .calendar-button:hover:not(:disabled),
@@ -1156,6 +1612,10 @@
   }
   .calendar-sources summary:hover {
     background: var(--m-bg-hover);
+  }
+  .calendar-zoom > button:not(.is-selected):hover {
+    background: var(--m-bg-hover);
+    color: var(--m-ink-muted);
   }
   .calendar-event:hover::after {
     opacity: 0.045;
@@ -1224,12 +1684,48 @@
   .calendar-zone {
     display: none;
   }
+  /* On a phone the chips shrink to their color dots; the menu names them. */
+  .calendar-source-chip {
+    padding: 3px 4px;
+  }
+  .calendar-source-chips {
+    gap: 2px;
+  }
+  .calendar-source-name {
+    display: none;
+  }
   .calendar-toolbar .calendar-refresh {
     margin-left: auto;
+  }
+  /* The short form of a sync issue keeps its room; the chips give way. */
+  .calendar-toolbar > .calendar-sync-issue {
+    flex-shrink: 0;
   }
   .calendar-header,
   .calendar-toolbar {
     padding-inline: 16px;
+  }
+  .calendar-overview {
+    gap: 6px;
+    padding-inline: 12px;
+    padding-bottom: 8px;
+  }
+  .calendar-overview-day {
+    gap: 3px;
+    padding: 4px 0 7px;
+  }
+  .calendar-overview-date {
+    font-size: 13.5px;
+  }
+  .calendar-overview-bar {
+    width: calc(100% - 8px);
+    height: 3px;
+  }
+  .calendar-overview-all-day {
+    top: 1.5px;
+    right: -5px;
+    width: 3px;
+    height: 3px;
   }
   .calendar-feed {
     padding-inline: 12px;
@@ -1242,6 +1738,13 @@
   .calendar-day-heading > strong {
     font-size: 24px;
   }
+  .calendar-day-heading > small {
+    white-space: normal;
+  }
+  .calendar-day.is-quiet .calendar-day-heading > strong {
+    font-size: 15px;
+    letter-spacing: -0.04em;
+  }
   .calendar-day-heading > span {
     font-size: 10px;
   }
@@ -1250,6 +1753,10 @@
   }
   .calendar-gap {
     padding-inline: 12px 10px;
+  }
+  .calendar-timed {
+    --calendar-spine-gutter: 12px;
+    --spine-x: 3px;
   }
   .calendar-now-line > span {
     padding-left: 12px;
@@ -1287,9 +1794,597 @@
     font-size: 24px;
   }
 }
+/* ————— Compact: one line per event, a dot for its calendar, free time
+   as a thin row. The week, day and part structure stays as it is. ————— */
+.calendar-tick {
+  display: none;
+}
+.calendar-view[data-zoom="compact"] .calendar-day {
+  padding-block: 10px;
+}
+.calendar-view[data-zoom="compact"] .calendar-day.is-quiet {
+  padding-block: 7px;
+}
+.calendar-view[data-zoom="compact"] .calendar-day-heading > strong {
+  font-size: 22px;
+}
+.calendar-view[data-zoom="compact"] .calendar-day.is-quiet .calendar-day-heading > strong {
+  font-size: 15px;
+}
+.calendar-view[data-zoom="compact"] .calendar-day-heading > span {
+  margin-top: 3px;
+}
+.calendar-view[data-zoom="compact"] .calendar-day-heading > small {
+  margin-top: 5px;
+}
+.calendar-view[data-zoom="compact"] .calendar-week {
+  margin-top: 18px;
+}
+.calendar-view[data-zoom="compact"] .calendar-month {
+  margin-top: 26px;
+}
+.calendar-view[data-zoom="compact"] .calendar-day-body,
+.calendar-view[data-zoom="compact"] .calendar-timed,
+.calendar-view[data-zoom="compact"] .calendar-overlap,
+.calendar-view[data-zoom="compact"] .calendar-overlap-host,
+.calendar-view[data-zoom="compact"] .calendar-overlap-during {
+  gap: 1px;
+}
+.calendar-view[data-zoom="compact"] .calendar-event:not(.is-all-day, .is-live) {
+  background: none;
+  box-shadow: none;
+  outline: none;
+}
+.calendar-view[data-zoom="compact"] .calendar-event-open,
+.calendar-view[data-zoom="compact"] .calendar-overlap .calendar-event-open,
+.calendar-view[data-zoom="compact"] .calendar-event.is-continued .calendar-event-open {
+  align-items: baseline;
+  min-height: 0;
+  padding: 4px 10px 4px 18px;
+}
+.calendar-view[data-zoom="compact"] .calendar-event:not(.is-all-day, .is-live)::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: calc(50% - 3.5px);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--calendar-color);
+}
+.calendar-view[data-zoom="compact"] .calendar-event.is-past::before {
+  opacity: 0.45;
+}
+/* The dot carries the response the row's fill carries elsewhere: open for
+   a reply needed, half for maybe, faint and open for declined. */
+.calendar-view[data-zoom="compact"] .calendar-event.is-unanswered::before {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--calendar-color);
+}
+.calendar-view[data-zoom="compact"] .calendar-event.is-tentative::before {
+  background: linear-gradient(90deg, var(--calendar-color) 50%, transparent 50%);
+  box-shadow: inset 0 0 0 1.5px var(--calendar-color);
+}
+.calendar-view[data-zoom="compact"] .calendar-event.is-declined::before {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--m-ink-faint);
+}
+.calendar-view[data-zoom="compact"] .calendar-event-time {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.calendar-view[data-zoom="compact"] .calendar-event-time > small,
+.calendar-view[data-zoom="compact"] .calendar-span,
+.calendar-view[data-zoom="compact"] .calendar-event-span,
+.calendar-view[data-zoom="compact"] .calendar-event-where {
+  display: none;
+}
+.calendar-view[data-zoom="compact"] .calendar-event-content,
+.calendar-view[data-zoom="compact"] .calendar-event.is-continued .calendar-event-content {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.calendar-view[data-zoom="compact"] .calendar-event-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.calendar-view[data-zoom="compact"] .calendar-event-meta {
+  flex-shrink: 0;
+  margin-top: 0;
+}
+.calendar-view[data-zoom="compact"] .calendar-event-meta:empty {
+  display: none;
+}
+.calendar-view[data-zoom="compact"] .calendar-tag {
+  padding-block: 0;
+  font-size: 10px;
+}
+.calendar-view[data-zoom="compact"] .calendar-event-error,
+.calendar-view[data-zoom="compact"] .calendar-pending {
+  flex-shrink: 0;
+  margin-top: 0;
+  white-space: nowrap;
+}
+.calendar-view[data-zoom="compact"] .calendar-inline-join {
+  margin-right: 6px;
+  padding: 2px 9px;
+  font-size: 11px;
+}
+.calendar-view[data-zoom="compact"] .calendar-event.is-all-day .calendar-event-open {
+  padding-block: 3px;
+  padding-left: 14px;
+}
+.calendar-view[data-zoom="compact"] .calendar-gap {
+  min-height: 20px;
+  padding-block: 1px;
+  font-size: 11px;
+}
+.calendar-view[data-zoom="compact"] .calendar-gap::before {
+  top: 4px;
+  bottom: 4px;
+}
+.calendar-view[data-zoom="compact"] .calendar-gap .calendar-event-time {
+  font-size: 11px;
+}
+.calendar-view[data-zoom="compact"] .calendar-now-line {
+  height: 10px;
+}
+.calendar-view[data-zoom="compact"] .calendar-timed > * + .calendar-part {
+  margin-top: 5px;
+}
+.calendar-view[data-zoom="compact"] .calendar-part,
+.calendar-view[data-zoom="compact"] .calendar-overlap-label {
+  font-size: 10.5px;
+  line-height: 15px;
+}
+.calendar-view[data-zoom="compact"] .calendar-day-empty {
+  padding-block: 2px;
+}
+
+/* ————— Time scaled: each entry as tall as its minutes on an hour scale,
+   free time too, with the hours marked down the spine. ————— */
+.calendar-view[data-zoom="scaled"] {
+  --calendar-hour: 72px;
+}
+.calendar-view[data-zoom="scaled"] .calendar-timed {
+  --calendar-spine-gutter: 52px;
+  --spine-x: 44px;
+  gap: 0;
+  padding-left: var(--calendar-spine-gutter);
+}
+.calendar-view[data-zoom="scaled"] .calendar-timed:not(.has-spine)::before {
+  content: "";
+  position: absolute;
+  left: var(--spine-x);
+  top: 4px;
+  bottom: 4px;
+  border-left: 1px solid var(--m-rule);
+}
+.calendar-view[data-zoom="scaled"] .calendar-timed:not(.has-spine) > .calendar-part::before {
+  display: block;
+}
+.calendar-view[data-zoom="scaled"] .calendar-timed > * {
+  margin-top: calc(var(--lead, 0) * var(--calendar-hour) / 60);
+}
+.calendar-view[data-zoom="scaled"] .calendar-timed > .calendar-part {
+  margin-top: calc(var(--lead, 0) * var(--calendar-hour) / 60 + 4px);
+  margin-bottom: 2px;
+}
+/* After the first entry a part label takes no height, so the hours keep
+   their spacing: its dot sits on the spine where the part begins and its
+   name in the free time just above, or nowhere when that is too short. */
+.calendar-view[data-zoom="scaled"] .calendar-timed > .calendar-part:is(.is-above, .is-below, .is-hidden) {
+  height: 0;
+  margin-top: calc(var(--lead, 0) * var(--calendar-hour) / 60);
+  margin-bottom: 0;
+  padding: 0;
+}
+.calendar-view[data-zoom="scaled"] .calendar-part:is(.is-above, .is-below, .is-hidden)::before {
+  top: -3px;
+}
+.calendar-view[data-zoom="scaled"] .calendar-part.is-above > span:first-child {
+  position: absolute;
+  left: 2px;
+  bottom: 2px;
+  white-space: nowrap;
+}
+/* Under the time of the free row the part begins with. */
+.calendar-view[data-zoom="scaled"] .calendar-part.is-below > span:first-child {
+  position: absolute;
+  z-index: 1;
+  top: 22px;
+  left: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.calendar-view[data-zoom="scaled"] .calendar-part.is-hidden > span:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Rows draw at least half an hour tall on the scale (the free time after
+   a shorter one gives the difference back), so the floor here never binds
+   at either hour size. */
+.calendar-view[data-zoom="scaled"] .calendar-timed > .calendar-event,
+.calendar-view[data-zoom="scaled"] .calendar-timed > .calendar-gap,
+.calendar-view[data-zoom="scaled"] .calendar-timed > .calendar-overlap {
+  min-height: max(24px, calc(var(--span, 0) * var(--calendar-hour) / 60 - 3px));
+  margin-bottom: 3px;
+}
+.calendar-view[data-zoom="scaled"] .calendar-event {
+  align-items: stretch;
+}
+/* Packed so two lines fit in 45 minutes at the 72px hour. */
+.calendar-view[data-zoom="scaled"] .calendar-event-open,
+.calendar-view[data-zoom="scaled"] .calendar-overlap .calendar-event-open {
+  align-items: flex-start;
+  min-height: 0;
+  padding-block: 6px;
+}
+
+.calendar-view[data-zoom="scaled"] .calendar-event.is-all-day .calendar-event-open {
+  padding-block: 7px;
+}
+.calendar-view[data-zoom="scaled"] .calendar-inline-join {
+  align-self: flex-start;
+  margin-top: 6px;
+}
+/* Too short for two lines: time and title on one, the rest dropped. */
+.calendar-view[data-zoom="scaled"] .calendar-event.is-brief .calendar-event-open {
+  align-items: center;
+  padding-block: 3px;
+}
+.calendar-view[data-zoom="scaled"] .calendar-event.is-brief .calendar-event-time {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+.calendar-view[data-zoom="scaled"] .calendar-event.is-brief .calendar-event-time > small,
+.calendar-view[data-zoom="scaled"] .calendar-event.is-brief .calendar-event-where {
+  display: none;
+}
+.calendar-view[data-zoom="scaled"] .calendar-event.is-brief .calendar-event-content {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.calendar-view[data-zoom="scaled"] .calendar-event.is-brief .calendar-event-title {
+  min-width: 0;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.calendar-view[data-zoom="scaled"] .calendar-event.is-brief .calendar-event-meta {
+  flex-shrink: 0;
+  margin-top: 0;
+}
+.calendar-view[data-zoom="scaled"] .calendar-event.is-brief .calendar-event-meta:empty {
+  display: none;
+}
+.calendar-view[data-zoom="scaled"] .calendar-event.is-brief .calendar-inline-join {
+  align-self: center;
+  margin-top: 0;
+  padding-block: 2px;
+}
+.calendar-view[data-zoom="scaled"] .calendar-gap {
+  align-items: flex-start;
+  padding-block: 5px;
+}
+.calendar-view[data-zoom="scaled"] .calendar-gap::before {
+  top: 5px;
+  bottom: 5px;
+}
+/* An overlap's label row has a fixed height, so the hours below it fall
+   on its events. */
+.calendar-view[data-zoom="scaled"] .calendar-overlap {
+  --calendar-overlap-head: 21px;
+  row-gap: 0;
+}
+.calendar-view[data-zoom="scaled"] .calendar-timed > .calendar-overlap {
+  min-height: calc(max(24px, var(--span, 0) * var(--calendar-hour) / 60 - 3px) + var(--calendar-overlap-head));
+}
+.calendar-view[data-zoom="scaled"] .calendar-overlap-label {
+  height: var(--calendar-overlap-head);
+}
+/* After the first entry the label takes no height either: it sits at the
+   right of the free time above the group, beside a part label. */
+.calendar-view[data-zoom="scaled"] .calendar-overlap:is(.label-above, .label-hidden, .is-declined-only) {
+  --calendar-overlap-head: 0px;
+}
+.calendar-view[data-zoom="scaled"] .calendar-overlap.label-above > .calendar-overlap-label {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 3px);
+  height: auto;
+}
+.calendar-view[data-zoom="scaled"] .calendar-overlap.label-hidden > .calendar-overlap-label {
+  display: none;
+}
+/* A declined event laid over the one it falls in: nothing overlaps, so
+   no bracket. */
+.calendar-overlap.is-declined-only::before {
+  display: none;
+}
+.calendar-view[data-zoom="scaled"] .calendar-timed > .calendar-overlap > .calendar-tick {
+  top: calc(var(--calendar-overlap-head) + var(--tick-at, 0) * (100% - var(--calendar-overlap-head) + 3px));
+}
+/* Beside a long block, what happens during it is placed by its time. */
+.calendar-view[data-zoom="scaled"] .calendar-overlap .calendar-event {
+  min-height: max(24px, calc(var(--span, 0) * var(--calendar-hour) / 60 - 3px));
+  margin-bottom: 3px;
+}
+.calendar-view[data-zoom="scaled"] .calendar-overlap-host,
+.calendar-view[data-zoom="scaled"] .calendar-overlap-during {
+  gap: 0;
+}
+.calendar-view[data-zoom="scaled"] .calendar-overlap-host > .calendar-event {
+  margin-bottom: 0;
+}
+/* With no long block, events that run at once stand side by side, each at
+   its own time. */
+.calendar-view[data-zoom="scaled"] .calendar-overlap:not(.has-host) > .calendar-event {
+  position: absolute;
+  top: calc(var(--calendar-overlap-head) + var(--at, 0) * var(--calendar-hour) / 60);
+  left: calc(var(--column, 0) * (100% + 4px) / var(--columns, 1));
+  width: calc((100% + 4px) / var(--columns, 1) - 4px);
+  margin: 0;
+}
+/* Beside a long block, each card is placed from the group's top at its
+   own time, so a card that grows past its length cannot push the next. */
+.calendar-view[data-zoom="scaled"] .calendar-overlap.has-host .calendar-overlap-during > .calendar-event {
+  --inset: 0px;
+  position: absolute;
+  left: calc(var(--inset) + var(--column, 0) * (100% - var(--inset) + 4px) / var(--columns, 1));
+  width: calc((100% - var(--inset) + 4px) / var(--columns, 1) - 4px);
+  top: calc(var(--at, 0) * var(--calendar-hour) / 60);
+  margin: 0;
+}
+/* Narrow, a long block and what happens during it share one column: the
+   block runs its full length and the others sit over it, inset, at their
+   times, starting below the block's own title. */
+@container (max-width: 639.98px) {
+  .calendar-view[data-zoom="scaled"] .calendar-overlap.has-host {
+    grid-template-rows: auto 1fr;
+  }
+  .calendar-view[data-zoom="scaled"] .calendar-overlap.has-host > .calendar-overlap-host,
+  .calendar-view[data-zoom="scaled"] .calendar-overlap.has-host > .calendar-overlap-during {
+    grid-row: 2;
+    grid-column: 1;
+  }
+  .calendar-view[data-zoom="scaled"] .calendar-overlap-host > .calendar-event {
+    flex: 1;
+    align-items: stretch;
+  }
+  /* At the 60px hour, two lines under an hour need the tightest fit. */
+  .calendar-view[data-zoom="scaled"] .calendar-event.is-snug:not(.is-brief) .calendar-event-open {
+    padding-block: 3px;
+  }
+  .calendar-view[data-zoom="scaled"] .calendar-event.is-snug .calendar-event-meta {
+    margin-top: 0;
+  }
+  /* Side by side and narrow, the time gives up its column and sits over
+     the title. */
+  .calendar-view[data-zoom="scaled"] .calendar-event.is-columned .calendar-event-time {
+    width: auto;
+    min-width: 0;
+    margin-right: 8px;
+  }
+  .calendar-view[data-zoom="scaled"] .calendar-event.is-columned .calendar-event-time > small {
+    display: none;
+  }
+  .calendar-view[data-zoom="scaled"] .calendar-event.is-columned:not(.is-brief) .calendar-event-open {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  /* Narrow, a title held to one line keeps a card to its length. */
+  .calendar-view[data-zoom="scaled"] .calendar-event-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .calendar-view[data-zoom="scaled"] .calendar-overlap.has-host > .calendar-overlap-during {
+    position: relative;
+  }
+  /* Below the block's own title, which takes about 58px. */
+  .calendar-view[data-zoom="scaled"] .calendar-overlap.has-host .calendar-overlap-during > .calendar-event {
+    --inset: 20px;
+    top: max(58px, calc(var(--at, 0) * var(--calendar-hour) / 60));
+    box-shadow:
+      inset 3px 0 0 var(--calendar-color),
+      0 0 0 2px var(--calendar-surface, var(--m-bg));
+  }
+  .calendar-view[data-zoom="scaled"] .calendar-overlap.has-host .calendar-overlap-during > .calendar-event.is-declined {
+    box-shadow:
+      inset 3px 0 0 color-mix(in srgb, var(--calendar-color) 35%, var(--m-bg)),
+      inset 0 0 0 1px var(--m-rule),
+      0 0 0 2px var(--calendar-surface, var(--m-bg));
+  }
+  .calendar-view[data-zoom="scaled"] .calendar-overlap.has-host .calendar-overlap-during > .calendar-event.is-unanswered {
+    box-shadow:
+      inset 3px 0 0 var(--calendar-color),
+      inset 0 0 0 1px color-mix(in srgb, var(--calendar-color) 45%, transparent),
+      0 0 0 2px var(--calendar-surface, var(--m-bg));
+  }
+}
+@container (min-width: 640px) {
+  .calendar-view[data-zoom="scaled"] .calendar-overlap-during {
+    gap: 0;
+  }
+  .calendar-view[data-zoom="scaled"] .calendar-overlap.has-host > .calendar-overlap-during {
+    position: relative;
+  }
+  /* Laid beside a host it only falls during, a declined event is the
+     lesser column. */
+  .calendar-view[data-zoom="scaled"] .calendar-overlap.has-host.is-declined-only {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  }
+}
+/* Unfilled cards laid over a block need the surface behind them. */
+.calendar-view[data-zoom="scaled"] .calendar-overlap.has-host .calendar-overlap-during > .calendar-event:is(.is-declined, .is-unanswered) {
+  background: var(--calendar-surface, var(--m-bg));
+}
+/* An hour mark: its label left of the spine and a notch across it. In
+   free time a faint rule runs on across the row. */
+.calendar-view[data-zoom="scaled"] .calendar-timed > * > .calendar-tick {
+  display: block;
+  position: absolute;
+  /* The row's box stops 3px short of its length, above the next row. */
+  top: calc(var(--tick-at, 0) * (100% + 3px));
+  left: calc(-1 * var(--calendar-spine-gutter));
+  right: 0;
+  height: 0;
+  pointer-events: none;
+}
+.calendar-view[data-zoom="scaled"] .calendar-part,
+.calendar-view[data-zoom="scaled"] .calendar-now-line {
+  position: relative;
+}
+/* The present takes no height on the scale: its line is drawn across the
+   moment, over whatever borders it. */
+.calendar-view[data-zoom="scaled"] .calendar-timed > .calendar-now-line {
+  z-index: 2;
+  height: 0;
+  margin-bottom: 0;
+}
+.calendar-tick > span {
+  position: absolute;
+  left: 0;
+  width: calc(var(--spine-x) - 7px);
+  transform: translateY(-50%);
+  color: var(--calendar-ink-dim);
+  font-size: 10px;
+  font-weight: 450;
+  line-height: 1;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.calendar-tick::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--spine-x) - 3px);
+  width: 7px;
+  border-top: 1px solid var(--m-ink-faint);
+}
+.calendar-tick.is-free::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--calendar-spine-gutter) + 2px);
+  right: 0;
+  border-top: 1px solid color-mix(in srgb, var(--m-rule) 70%, transparent);
+}
+/* The present inside a running event: an accent notch across the spine. */
+.calendar-tick.is-now {
+  z-index: 1;
+}
+.calendar-tick.is-now::before {
+  left: calc(var(--spine-x) - 4px);
+  top: -4px;
+  width: 9px;
+  height: 9px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--m-accent);
+  box-shadow: 0 0 0 2px var(--calendar-surface, var(--m-bg));
+}
+.calendar-tick.is-now::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--spine-x) + 4px);
+  width: calc(var(--calendar-spine-gutter) - var(--spine-x) - 4px);
+  border-top: 1.5px solid var(--m-accent);
+}
+/* A long free stretch cut short: two slanted strokes break the spine, and
+   a faint double rule runs across the row. */
+.calendar-tick.is-fold::before {
+  left: calc(var(--spine-x) - 5px);
+  top: -3px;
+  width: 11px;
+  height: 6px;
+  border-block: 1px solid var(--m-ink-faint);
+  border-top-width: 1px;
+  background: var(--calendar-surface, var(--m-bg));
+  transform: skewY(-24deg);
+}
+.calendar-tick.is-fold::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: calc(var(--calendar-spine-gutter) + 2px);
+  right: 0;
+  height: 4px;
+  border-block: 1px dashed color-mix(in srgb, var(--m-rule) 80%, transparent);
+}
+/* On the scale the offer follows the pointer, at the time a click picks. */
+.calendar-gap.is-picking > .calendar-gap-add {
+  opacity: 1;
+}
+.calendar-gap-add.is-at {
+  position: absolute;
+  right: 14px;
+  left: calc(var(--calendar-time-col) + 16px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.calendar-gap-add.is-at::before {
+  content: "";
+  flex: 1;
+  border-top: 1px solid color-mix(in srgb, var(--m-accent) 35%, transparent);
+}
+
+@media (max-width: 700px) {
+  .calendar-view[data-zoom="scaled"] {
+    --calendar-hour: 60px;
+  }
+  .calendar-view[data-zoom="scaled"] .calendar-timed {
+    --calendar-spine-gutter: 40px;
+    --spine-x: 33px;
+  }
+  .calendar-view[data-zoom="compact"] .calendar-tag-more {
+    display: none;
+  }
+  .calendar-tick > span {
+    font-size: 9.5px;
+    letter-spacing: -0.02em;
+  }
+  .calendar-zoom > button {
+    width: 30px;
+    height: 26px;
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  .calendar-view[data-zoom="compact"] .calendar-gap {
+    min-height: 32px;
+  }
+  .calendar-view[data-zoom="compact"] .calendar-event-open {
+    min-height: 36px;
+    align-items: center;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  .calendar-view,
   .calendar-view *,
-  .calendar-dialog * {
+  .calendar-dialog,
+  .calendar-dialog *,
+  .calendar-dialog::backdrop {
     scroll-behavior: auto !important;
     transition: none !important;
     animation: none !important;

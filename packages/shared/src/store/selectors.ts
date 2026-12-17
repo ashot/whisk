@@ -9,7 +9,7 @@ import {
   type Thread,
   type ViewId,
 } from "./types";
-import type { CalendarMobileView } from "../lib/calendarTypes";
+import { CALENDAR_ZOOMS, type CalendarMobileView, type CalendarZoom } from "../lib/calendarTypes";
 import { CATEGORIES, type CategoryId, type CategoryMeta } from "../lib/categories";
 import { inHiddenTopic } from "../lib/notifications";
 import { DEFAULT_LENSES, IMPORTANT, inLens, lensesFromPrefs, type Lens } from "../lib/lenses";
@@ -300,6 +300,12 @@ export function clientPref<T = any>(state: { clientState: Record<string, any> },
 export function calendarMobileView(state: { clientState: Record<string, any> }): CalendarMobileView {
   const value = clientPref(state, "calendarMobileView") ?? state.clientState.calendar?.mobileView;
   return value === "day" || value === "month" ? value : "list";
+}
+
+/** The web timeline's density; anything unknown reads as the default. */
+export function calendarZoom(state: { clientState: Record<string, any> }): CalendarZoom {
+  const value = clientPref(state, "calendarZoom");
+  return CALENDAR_ZOOMS.includes(value) ? value : "comfortable";
 }
 
 /** Whether the inbox shows as topics. Off by default: the plain list is

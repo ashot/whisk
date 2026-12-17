@@ -2,7 +2,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mailStore } from "./mailStore";
 import type { Calendar, CalendarEvent } from "../lib/calendarTypes";
 import { calendarPrefsOf } from "../lib/calendar";
-import { calendarMobileView } from "./selectors";
+import { calendarMobileView, calendarZoom } from "./selectors";
 import { eventWriteState, findEvent, isLocalEvent, unsavedEvent } from "../lib/calendarLayout";
 const calendar: Calendar = {
   _id: "cal-a",
@@ -418,6 +418,22 @@ test("the phone's calendar view is its own pref and never rewrites the calendar 
   expect(calendarMobileView({ clientState: { prefs: { calendarMobileView: "day" } } })).toBe("day");
   expect(calendarMobileView({ clientState: { calendar: { mobileView: "day" } } })).toBe("day");
   expect(calendarMobileView({ clientState: { calendarMobileView: "week" } })).toBe("list");
+});
+
+test("the timeline zoom is its own local-first pref", async () => {
+  wire();
+  mailStore.getState().setCalendarHidden("a:work", true);
+  await tick();
+  const hiddenPref = mailStore.getState().clientState.calendarHidden;
+  sent = [];
+  expect(calendarZoom(mailStore.getState())).toBe("comfortable");
+  mailStore.getState().setCalendarZoom("scaled");
+  await tick();
+  expect(sent.map((call) => call.args)).toEqual([["calendarZoom", "scaled"]]);
+  expect(mailStore.getState().clientState.calendarHidden).toBe(hiddenPref);
+  expect(calendarZoom(mailStore.getState())).toBe("scaled");
+  expect(calendarZoom({ clientState: { prefs: { calendarZoom: "compact" } } })).toBe("compact");
+  expect(calendarZoom({ clientState: { calendarZoom: "huge" } })).toBe("comfortable");
 });
 
 test("hiding a calendar here and changing reminders elsewhere both survive", async () => {

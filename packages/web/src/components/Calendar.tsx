@@ -1,43 +1,54 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   addCalendarDays,
   calendarKey,
-  calendarVisible,
   defaultEventTime,
-  bookedMinutes,
-  eventDuration,
-  eventsForDay,
-  eventTimeLabel,
-  freeSlots,
   localDayKey,
-  localDayStart,
-  locationLabel,
-  eventJoinUrl,
   utcDayStamp,
-  writableCalendar,
 } from "@mail/shared/src/lib/calendar";
 import type {
-  Calendar as CalendarRow,
   CalendarEvent,
   CalendarEventInput,
+  CalendarZoom,
 } from "@mail/shared/src/lib/calendarTypes";
-import { mailStore, useTracked } from "../store/mailStore";
-import { openGmailAuth, refreshSync } from "../sync/ConvexSync";
-import { calendarErrorMessage } from "@mail/shared/src/lib/calendar";
-import { accountCalendarProblem } from "@mail/shared/src/lib/calendarTrouble";
+import { calendarZoom } from "@mail/shared/src/store/selectors";
 import {
   calendarView,
   eventCalendar,
   eventDay,
-  eventWriteProblem,
   sharedCalendarNames,
+  weekDays,
 } from "@mail/shared/src/lib/calendarLayout";
+import {
+  agendaTimeline,
+  overviewStrip,
+  WEEK_STARTS_ON,
+} from "@mail/shared/src/lib/calendarTimeline";
+import { mailStore, useTracked } from "../store/mailStore";
+import { openGmailAuth } from "../sync/ConvexSync";
 import { EventComposer } from "./EventComposer";
 import { EventDetail } from "./EventDetail";
+import { CalendarHeader } from "./calendar/CalendarHeader";
+import { CalendarToolbar } from "./calendar/CalendarToolbar";
+import { showAllCalendars } from "./calendar/CalendarSources";
+import { CalendarBlock, type DayContext } from "./calendar/CalendarDay";
+import { CalendarOverview } from "./calendar/CalendarOverview";
+import { stepZoom } from "./calendar/CalendarZoom";
 import "../design/calendar.css";
-import { NavButton } from "./MobileNav";
 
 type Draft = { start: number; end: number; event?: CalendarEvent };
+
+/** Days a page of the timeline adds. */
+const PAGE = 14;
+
+/** Days the overview strip shows: two whole weeks. */
+const OVERVIEW_DAYS = 14;
+
+const weekOf = (day: string) => weekDays(day, WEEK_STARTS_ON)[0];
+
+/** Days between two day keys (b after a is positive). */
+const daysBetween = (a: string, b: string) =>
+  Math.round((utcDayStamp(b) - utcDayStamp(a)) / 86_400_000);
 
 export function Calendar(): React.ReactElement {
   const state = useTracked([
@@ -53,13 +64,20 @@ export function Calendar(): React.ReactElement {
   const today = localDayKey(now);
   const previousToday = useRef(today);
   const [anchor, setAnchor] = useState(today);
-  const [count, setCount] = useState(14);
+  const [count, setCount] = useState(PAGE);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [retrying, setRetrying] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
   const newButton = useRef<HTMLButtonElement>(null);
   const feed = useRef<HTMLDivElement>(null);
-  const dateInput = useRef<HTMLInputElement>(null);
+  const zoom = calendarZoom(state);
+  // What sits at the top of the feed before a zoom change or a clock tick,
+  // put back after either re-lays the rows out.
+  const keepAnchor = useRef<ScrollAnchor | null>(null);
+  const changeZoom = (next: CalendarZoom) => {
+    if (next === zoom) return;
+    keepAnchor.current = scrollAnchor(feed.current, ZOOM_ROWS);
+    mailStore.getState().setCalendarZoom(next);
+  };
   const minimum = addCalendarDays(today, -13);
   const maximum = addCalendarDays(today, 60);
   const view = useMemo(
@@ -74,43 +92,47 @@ export function Calendar(): React.ReactElement {
   );
   const { preferences, calendars, visible, writable, events: shownEvents } = view;
   const accounts = Object.values(state.accounts);
-  const sharedNames = sharedCalendarNames(visible);
-  const days = Array.from({ length: count }, (_, index) =>
-    addCalendarDays(anchor, index),
-  ).filter((day) => day <= maximum);
-  // Runs of empty days within a month fold into one quiet row.
-  const blocks: Array<string[] & { empty: boolean }> = [];
-  for (const day of days) {
-    const empty =
-      day !== today && !eventsForDay(shownEvents, day).length;
-    const last = blocks.at(-1);
-    if (
-      empty &&
-      last &&
-      last.empty &&
-      last[0].slice(0, 7) === day.slice(0, 7)
-    )
-      last.push(day);
-    else blocks.push(Object.assign([day], { empty }));
-  }
+  const canCreate = writable.length > 0;
+  const sharedNames = useMemo(() => sharedCalendarNames(visible), [visible]);
+  const { days, blocks } = useMemo(
+    () =>
+      agendaTimeline(shownEvents, {
+        from: anchor,
+        count,
+        max: maximum,
+        today,
+        now,
+        canCreate,
+      }),
+    [shownEvents, anchor, count, maximum, today, now, canCreate],
+  );
+  // The strip shows the two weeks from the week at the top of the feed, and
+  // moves only once that day leaves it, so picking a day in its second week
+  // does not slide it out from under the pointer.
+  const [inView, setInView] = useState<DayRange | null>(null);
+  const [stripStart, setStripStart] = useState(() => weekOf(today));
+  const top = inView?.first ?? anchor;
+  const stripEnd = addCalendarDays(stripStart, OVERVIEW_DAYS - 1);
+  useEffect(() => {
+    if (top < stripStart || top > stripEnd) setStripStart(weekOf(top));
+  }, [top, stripStart, stripEnd]);
+  const strip = useMemo(
+    () => overviewStrip(shownEvents, { start: stripStart, count: OVERVIEW_DAYS, today }),
+    [shownEvents, stripStart, today],
+  );
+  const pendingDay = useRef<string | null>(null);
+  const measureRef = useRef<() => void>(() => {});
   const selected = state.calendarOpenId
     ? state.events[state.calendarOpenId]
     : undefined;
-  const selectedCalendar = selected
-    ? eventCalendar(view, selected)
-    : undefined;
+  const selectedCalendar = selected ? eventCalendar(view, selected) : undefined;
   const rememberFocus = () => {
     returnFocus.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
   };
   const restoreFocus = () =>
     requestAnimationFrame(() =>
-      (returnFocus.current?.isConnected
-        ? returnFocus.current
-        : newButton.current
-      )?.focus(),
+      (returnFocus.current?.isConnected ? returnFocus.current : newButton.current)?.focus(),
     );
   const closeDetail = () => {
     mailStore.getState().setCalendarState({ calendarOpenId: null });
@@ -123,24 +145,38 @@ export function Calendar(): React.ReactElement {
   const navigate = (day: string) => {
     if (day < minimum || day > maximum) return;
     setAnchor(day);
-    setCount(14);
+    setCount(PAGE);
     feed.current?.scrollTo({ top: 0 });
   };
+  // A day picked in the strip: scroll to it when the feed holds it, load
+  // more weeks when it lies past the end, start the feed there when it lies
+  // before the start.
+  const pickDay = (day: string) => {
+    if (day < minimum || day > maximum) return;
+    if (day < anchor) {
+      navigate(day);
+      return;
+    }
+    if (day > days.at(-1)!) {
+      pendingDay.current = day;
+      setCount(Math.ceil((daysBetween(anchor, day) + 1) / PAGE) * PAGE);
+      return;
+    }
+    scrollToDay(feed.current, day);
+  };
   const create = (day = anchor, slot?: { start: number; end: number }) => {
-    if (!writable.length) return;
+    if (!canCreate) return;
     rememberFocus();
     setDraft(
       slot
-        ? {
-            start: slot.start,
-            end: Math.min(slot.end, slot.start + 30 * 60000),
-          }
+        ? { start: slot.start, end: Math.min(slot.end, slot.start + 30 * 60000) }
         : defaultEventTime(day, shownEvents, Date.now()),
     );
   };
-  const setHidden = (keys: string[]) => mailStore.getState().setHiddenCalendars(keys);
-  const toggleCalendar = (calendar: CalendarRow) =>
-    mailStore.getState().toggleCalendar(calendarKey(calendar.account_id, calendar.google_id));
+  const open = (event: CalendarEvent) => {
+    rememberFocus();
+    mailStore.getState().setCalendarState({ calendarOpenId: event._id });
+  };
   const saved = (payload: CalendarEventInput) => {
     const key = calendarKey(payload.account_id, payload.calendar_google_id);
     mailStore.getState().setCalendarHidden(key, false);
@@ -149,7 +185,12 @@ export function Calendar(): React.ReactElement {
     if (day < anchor || day > days.at(-1)!) navigate(day);
   };
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    // A tick can drop a free row or move the now line above what is being
+    // read; the rows on screen stay where they are.
+    const timer = setInterval(() => {
+      keepAnchor.current ??= scrollAnchor(feed.current, TICK_ROWS);
+      setNow(Date.now());
+    }, 30_000);
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
@@ -158,10 +199,7 @@ export function Calendar(): React.ReactElement {
     previousToday.current = today;
   }, [today, anchor]);
   useEffect(() => {
-    if (
-      selected &&
-      (selected.deleted || selected.status === "cancelled" || !selectedCalendar)
-    )
+    if (selected && (selected.deleted || selected.status === "cancelled" || !selectedCalendar))
       mailStore.getState().setCalendarState({ calendarOpenId: null });
   }, [selected, selectedCalendar]);
   useEffect(() => {
@@ -171,286 +209,129 @@ export function Calendar(): React.ReactElement {
       if (command === "today") navigate(localDayKey());
       if (command === "previous") navigate(addCalendarDays(anchor, -1));
       if (command === "next") navigate(addCalendarDays(anchor, 1));
-      if (command === "down" || command === "up") {
-        const buttons = Array.from(
-          feed.current?.querySelectorAll<HTMLButtonElement>(
-            "[data-event-id]",
-          ) ?? [],
-        );
-        const index = buttons.findIndex(
-          (button) => button === document.activeElement,
-        );
-        const next =
-          buttons[
-            index < 0
-              ? command === "down"
-                ? 0
-                : buttons.length - 1
-              : Math.max(
-                  0,
-                  Math.min(
-                    buttons.length - 1,
-                    index + (command === "down" ? 1 : -1),
-                  ),
-                )
-          ];
-        next?.focus({ preventScroll: true });
-        next?.scrollIntoView({ block: "nearest" });
-      }
+      if (command === "down" || command === "up") focusEvent(feed.current, command);
+      if (command === "zoom-out") changeZoom(stepZoom(zoom, -1));
+      if (command === "zoom-in") changeZoom(stepZoom(zoom, 1));
     };
     window.addEventListener("whisk:calendar-command", listener);
     return () => window.removeEventListener("whisk:calendar-command", listener);
   });
-  // Sync trouble lives in the toolbar as a one-line status, never as a card
-  // above the feed: the row is always there, so the timeline never moves.
-  // Only sync trouble: a change Google refused is the event's to show.
-  const failing = accounts.filter((account) => accountCalendarProblem(account)?.kind === "sync");
-  const syncIssue =
-    failing.length === 1
-      ? `${failing[0].email} isn't syncing`
-      : failing.length > 1
-        ? `${failing.length} accounts aren't syncing`
-        : state.calendarSyncError
-          ? "Calendar isn't syncing"
-          : null;
-  const syncIssueDetail = [
-    ...failing.map((account) => `${account.email}: ${accountCalendarProblem(account)!.text}`),
-    state.calendarSyncError,
-  ]
-    .filter(Boolean)
-    .join("\n");
-  const retry = async () => {
-    if (retrying) return;
-    setRetrying(true);
-    try {
-      // Queued like every write: it reaches the server whenever it can.
-      for (const account of failing)
-        mailStore.getState().retryCalendarWrites({ account_id: account._id });
-      // The action posts its own toast.
-      await refreshSync();
-    } catch (failure) {
-      mailStore.getState().pushToast(calendarErrorMessage(failure), "error");
-    } finally {
-      setRetrying(false);
+  // Which days the feed shows, measured on scroll, resize and whenever its
+  // rows change.
+  useEffect(() => {
+    const element = feed.current;
+    if (!element) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const next = visibleDays(element);
+      setInView((previous) =>
+        previous?.first === next?.first && previous?.last === next?.last ? previous : next,
+      );
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    measureRef.current = schedule;
+    element.addEventListener("scroll", schedule, { passive: true });
+    const observer = new ResizeObserver(schedule);
+    observer.observe(element);
+    return () => {
+      element.removeEventListener("scroll", schedule);
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const day = pendingDay.current;
+    if (day && day <= days.at(-1)!) {
+      pendingDay.current = null;
+      scrollToDay(feed.current, day);
     }
-  };
-  const zone = Intl.DateTimeFormat()
-    .resolvedOptions()
-    .timeZone.replaceAll("_", " ");
-  const monthOf = (day: string, year = true) =>
-    new Intl.DateTimeFormat(undefined, {
-      month: "long",
-      ...(year ? { year: "numeric" } : {}),
-    }).format(localDayStart(day));
-  const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
-  const open = (event: CalendarEvent) => {
-    rememberFocus();
-    mailStore.getState().setCalendarState({ calendarOpenId: event._id });
+    measureRef.current();
+  }, [blocks, zoom, days]);
+  // Whatever was at the top of the feed stays there across a zoom change
+  // or a clock tick.
+  useLayoutEffect(() => {
+    const anchor = keepAnchor.current;
+    keepAnchor.current = null;
+    if (anchor && feed.current) restoreScrollAnchor(feed.current, anchor);
+  }, [zoom, now]);
+  // Ctrl or Cmd with the wheel, and a trackpad pinch (which arrives as a
+  // wheel with ctrlKey), zoom the timeline instead of the page. One gesture
+  // moves one level: after a step the rest of it is ignored until it pauses.
+  const zoomRef = useRef({ zoom, changeZoom });
+  zoomRef.current = { zoom, changeZoom };
+  useEffect(() => {
+    const element = feed.current;
+    if (!element) return;
+    let travel = 0;
+    let spent = false;
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      clearTimeout(idle);
+      idle = setTimeout(() => {
+        travel = 0;
+        spent = false;
+      }, 220);
+      if (spent) return;
+      travel += event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+      if (Math.abs(travel) < WHEEL_STEP) return;
+      spent = true;
+      const { zoom: current, changeZoom: change } = zoomRef.current;
+      change(stepZoom(current, travel < 0 ? 1 : -1));
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      element.removeEventListener("wheel", onWheel);
+      clearTimeout(idle);
+    };
+  }, []);
+  const context: DayContext = {
+    view,
+    sharedNames,
+    accounts: state.accounts,
+    today,
+    now,
+    canCreate,
+    zoom,
+    onCreate: create,
+    onOpen: open,
   };
   return (
-    <div className="calendar-view">
-      <header className="calendar-header">
-        <NavButton />
-        <h1>{monthOf(anchor)}</h1>
-        <div className="calendar-header-actions">
-          <div className="calendar-stepper" role="group" aria-label="Days">
-            <button
-              className="calendar-icon-button"
-              aria-label="Previous day"
-              title="Previous day ([)"
-              disabled={anchor <= minimum}
-              onClick={() => navigate(addCalendarDays(anchor, -1))}
-            >
-              <Chevron left />
-            </button>
-            <button
-              className={`calendar-button${anchor === today ? " is-current" : ""}`}
-              title="Today (t)"
-              onClick={() => navigate(today)}
-            >
-              Today
-            </button>
-            <button
-              className="calendar-icon-button"
-              aria-label="Next day"
-              title="Next day (])"
-              disabled={anchor >= maximum}
-              onClick={() => navigate(addCalendarDays(anchor, 1))}
-            >
-              <Chevron />
-            </button>
-          </div>
-          <span className="calendar-date-jump">
-            <button
-              className="calendar-icon-button"
-              aria-label="Go to date"
-              title="Go to date"
-              onClick={() => {
-                try {
-                  dateInput.current?.showPicker();
-                } catch {
-                  dateInput.current?.focus();
-                }
-              }}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden>
-                <rect x="4" y="5.5" width="16" height="14" rx="2" />
-                <path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" />
-              </svg>
-            </button>
-            <input
-              ref={dateInput}
-              type="date"
-              tabIndex={-1}
-              aria-hidden
-              min={minimum}
-              max={maximum}
-              value={anchor}
-              onChange={(e) => e.target.value && navigate(e.target.value)}
-            />
-          </span>
-          <button
-            ref={newButton}
-            className="calendar-button is-primary"
-            disabled={!writable.length}
-            title={
-              writable.length
-                ? "New event (n)"
-                : "Connect a writable calendar to create events"
-            }
-            onClick={() => create()}
-          >
-            New event
-          </button>
-        </div>
-      </header>
-      <div className="calendar-toolbar">
-        <details
-          className="calendar-sources"
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.currentTarget.open = false;
-              e.currentTarget.querySelector("summary")?.focus();
-            }
-          }}
-        >
-          <summary
-            aria-label={`${visible.length} of ${calendars.length} calendars shown`}
-          >
-            {visible.length ? (
-              visible.slice(0, 4).map((calendar) => (
-                <span className="calendar-source-chip" key={calendar._id}>
-                  <i
-                    className="calendar-dot"
-                    style={{
-                      backgroundColor: calendar.color || "var(--m-accent)",
-                    }}
-                  />
-                  {calendar.summary}
-                </span>
-              ))
-            ) : (
-              <span className="calendar-source-chip">No calendars shown</span>
-            )}
-            {visible.length > 4 && (
-              <span className="calendar-source-chip">
-                +{visible.length - 4}
-              </span>
-            )}
-            {visible.length < calendars.length && visible.length > 0 && (
-              <span className="calendar-source-hidden">
-                {calendars.length - visible.length} hidden
-              </span>
-            )}
-            <Chevron down />
-          </summary>
-          <div className="calendar-source-menu">
-            <header>
-              <strong>Calendars</strong>
-              <div>
-                <button onClick={() => setHidden([])}>Show all</button>
-                <button
-                  onClick={() =>
-                    setHidden(
-                      calendars.map((calendar) =>
-                        calendarKey(calendar.account_id, calendar.google_id),
-                      ),
-                    )
-                  }
-                >
-                  Hide all
-                </button>
-              </div>
-            </header>
-            {accounts
-              .filter((account) =>
-                calendars.some(
-                  (calendar) => calendar.account_id === account._id,
-                ),
-              )
-              .map((account) => (
-                <section key={account._id}>
-                  <h3>{account.email}</h3>
-                  {calendars
-                    .filter((calendar) => calendar.account_id === account._id)
-                    .map((calendar) => (
-                      <label key={calendar._id}>
-                        <input
-                          type="checkbox"
-                          checked={calendarVisible(calendar, preferences)}
-                          onChange={() => toggleCalendar(calendar)}
-                        />
-                        <i
-                          className="calendar-dot"
-                          style={{
-                            backgroundColor:
-                              calendar.color || "var(--m-accent)",
-                          }}
-                        />
-                        <span>{calendar.summary}</span>
-                        {!writableCalendar(calendar) && (
-                          <small>Read-only</small>
-                        )}
-                      </label>
-                    ))}
-                </section>
-              ))}
-          </div>
-        </details>
-        {syncIssue && (
-          <span
-            className="calendar-sync-issue"
-            role="status"
-            title={syncIssueDetail}
-          >
-            <i className="calendar-dot" aria-hidden />
-            {syncIssue}
-          </span>
-        )}
-        <span className="calendar-zone" title="Times are shown in this zone">
-          {zone}
-        </span>
-        <button
-          className="calendar-refresh"
-          disabled={retrying}
-          aria-label={syncIssue ? "Retry calendar sync" : "Refresh calendars"}
-          onClick={() => {
-            if (syncIssue) {
-              void retry();
-              return;
-            }
-            void refreshSync();
-            mailStore.getState().pushToast("Refreshing calendar");
-          }}
-          title={syncIssue ? syncIssueDetail : "Refresh calendars"}
-        >
-          {retrying ? "Retrying…" : syncIssue ? "Retry" : "Refresh"}
-        </button>
-      </div>
+    <div className="calendar-view" data-zoom={zoom}>
+      <CalendarHeader
+        anchor={anchor}
+        today={today}
+        minimum={minimum}
+        maximum={maximum}
+        canCreate={canCreate}
+        newButton={newButton}
+        onNavigate={navigate}
+        onCreate={() => create()}
+      />
+      <CalendarToolbar
+        accounts={accounts}
+        calendars={calendars}
+        visible={visible}
+        preferences={preferences}
+        syncError={state.calendarSyncError}
+        zoom={zoom}
+        onZoom={changeZoom}
+      />
+      {!!visible.length && (
+        <CalendarOverview
+          strip={strip}
+          inView={inView}
+          minimum={minimum}
+          maximum={maximum}
+          onPick={pickDay}
+        />
+      )}
       {accounts
-        .filter(
-          (account) => account.provider !== "demo" && !account.calendar_enabled,
-        )
+        .filter((account) => account.provider !== "demo" && !account.calendar_enabled)
         .map((account) => (
           <div className="calendar-connect" key={account._id}>
             <div>
@@ -468,6 +349,7 @@ export function Calendar(): React.ReactElement {
       <div
         ref={feed}
         className="calendar-feed"
+        role="region"
         aria-label="Calendar timeline"
         aria-busy={!state.calendarReady}
       >
@@ -491,325 +373,19 @@ export function Calendar(): React.ReactElement {
         ) : !visible.length ? (
           <div className="calendar-empty">
             <h2>Every calendar is hidden</h2>
-            <button className="calendar-button" onClick={() => setHidden([])}>
+            <button className="calendar-button" onClick={showAllCalendars}>
               Show all calendars
             </button>
           </div>
         ) : (
-          blocks.map((block, blockIndex) => {
-            const day = block[0];
-            const previous = blocks[blockIndex - 1]?.at(-1);
-            const newMonth =
-              !!previous && day.slice(0, 7) !== previous.slice(0, 7);
-            const monthHeading = newMonth && (
-              <h2 className="calendar-month">
-                {monthOf(day, day.slice(0, 4) !== today.slice(0, 4))}
-              </h2>
-            );
-            if (block.length > 1) {
-              const last = block.at(-1)!;
-              const short = (key: string) =>
-                new Intl.DateTimeFormat(undefined, {
-                  weekday: "short",
-                }).format(localDayStart(key));
-              return (
-                <React.Fragment key={day}>
-                  {monthHeading}
-                  <section
-                    className={`calendar-day is-quiet${day < today ? " is-past" : ""}`}
-                    aria-label={`${new Intl.DateTimeFormat(undefined, { dateStyle: "full" }).format(localDayStart(day))} to ${new Intl.DateTimeFormat(undefined, { dateStyle: "full" }).format(localDayStart(last))}`}
-                  >
-                    <header className="calendar-day-heading">
-                      <strong>
-                        {Number(day.slice(8))}–{Number(last.slice(8))}
-                      </strong>
-                    </header>
-                    <div className="calendar-day-body">
-                      {writable.length ? (
-                        <button
-                          className="calendar-gap"
-                          aria-label={`New event on ${day}`}
-                          onClick={() => create(day)}
-                        >
-                          <span className="calendar-gap-free">
-                            {short(day)} – {short(last)} · nothing scheduled
-                          </span>
-                          <span className="calendar-gap-add">+ New event</span>
-                        </button>
-                      ) : (
-                        <p className="calendar-day-empty">
-                          {short(day)} – {short(last)} · nothing scheduled
-                        </p>
-                      )}
-                    </div>
-                  </section>
-                </React.Fragment>
-              );
-            }
-            const rows = eventsForDay(shownEvents, day);
-            const booked = bookedMinutes(rows, day);
-            const gaps = writable.length
-              ? freeSlots(shownEvents, day, now)
-              : [];
-            const isToday = day === today;
-            // Today's now line falls between events. While something is
-            // happening, that event's own "Now" tag marks the present.
-            const nowAt =
-              isToday &&
-              !rows.some(
-                (row) =>
-                  !row.all_day &&
-                  row.start <= now &&
-                  row.end > now &&
-                  row.my_response !== "declined",
-              )
-                ? now
-                : null;
-            type Entry =
-              | { start: number; row: CalendarEvent }
-              | { start: number; gap: { start: number; end: number } }
-              | { start: number; now: true };
-            const entries: Entry[] = [
-              ...rows.map((row) => ({
-                start: row.all_day
-                  ? -Infinity
-                  : Math.max(row.start, localDayStart(day)),
-                row,
-              })),
-              ...gaps.map((gap) => ({ start: gap.start, gap })),
-              ...(nowAt === null
-                ? []
-                : [{ start: nowAt - 0.5, now: true as const }]),
-            ].sort((a, b) => a.start - b.start);
-            const date = new Date(localDayStart(day));
-            const weekend = date.getDay() === 0 || date.getDay() === 6;
-            const weekday = new Intl.DateTimeFormat(undefined, {
-              weekday: "short",
-            }).format(date);
-            return (
-              <React.Fragment key={day}>
-                {monthHeading}
-                <section
-                  className={`calendar-day${isToday ? " is-today" : ""}${day < today ? " is-past" : ""}${weekend ? " is-weekend" : ""}`}
-                  aria-label={new Intl.DateTimeFormat(undefined, {
-                    dateStyle: "full",
-                  }).format(date)}
-                >
-                  <header className="calendar-day-heading">
-                    <strong>{date.getDate()}</strong>
-                    <span>
-                      {isToday ? (
-                        "Today"
-                      ) : day === addCalendarDays(today, 1) ? (
-                        <>
-                          <span className="calendar-wide">Tomorrow</span>
-                          <span className="calendar-narrow">{weekday}</span>
-                        </>
-                      ) : (
-                        weekday
-                      )}
-                    </span>
-                    {booked > 0 && (
-                      <small title="Time booked in timed events">
-                        {eventDuration({ start: 0, end: booked * 60_000 })} busy
-                      </small>
-                    )}
-                  </header>
-                  <div className="calendar-day-body">
-                    {!rows.length && !gaps.length && (
-                      <p className="calendar-day-empty">Nothing scheduled</p>
-                    )}
-                    {entries.map((entry, index) => {
-                      if ("now" in entry)
-                        return (
-                          <div
-                            key="now"
-                            className="calendar-now-line"
-                            role="separator"
-                            aria-label={`Now, ${clock.format(now)}`}
-                          >
-                            <span>{clock.format(now)}</span>
-                          </div>
-                        );
-                      if ("gap" in entry)
-                        return (
-                          <button
-                            key={`gap-${index}`}
-                            className="calendar-gap"
-                            style={{
-                              ["--minutes" as string]:
-                                (entry.gap.end - entry.gap.start) / 60_000,
-                            }}
-                            aria-label={`New event on ${day} at ${clock.format(entry.gap.start)}, ${eventDuration(entry.gap)} free`}
-                            onClick={() => create(day, entry.gap)}
-                          >
-                            <span className="calendar-event-time">
-                              {clock.format(entry.gap.start)}
-                            </span>
-                            <span className="calendar-gap-free">
-                              {eventDuration(entry.gap)} free
-                            </span>
-                            <span className="calendar-gap-add">
-                              + New event
-                            </span>
-                          </button>
-                        );
-                      const event = entry.row;
-                      const calendar = eventCalendar(view, event)!;
-                      const join = eventJoinUrl(event);
-                      const declined = event.my_response === "declined";
-                      const live =
-                        !event.all_day &&
-                        event.start <= now &&
-                        event.end > now &&
-                        !declined;
-                      const past = event.all_day
-                        ? day < today
-                        : event.end <= now;
-                      const span = event.all_day
-                        ? Math.round((event.end - event.start) / 86_400_000)
-                        : 1;
-                      const dayOfSpan = event.all_day
-                        ? Math.round(
-                            (utcDayStamp(day) - event.start) / 86_400_000,
-                          ) + 1
-                        : 1;
-                      const fromBefore =
-                        !event.all_day && event.start < localDayStart(day);
-                      const tags = [
-                        fromBefore && "Continues",
-                      ].filter(Boolean);
-                      const minutes = event.all_day
-                        ? 0
-                        : (Math.min(event.end, localDayStart(day) + 86_400_000) -
-                            Math.max(event.start, localDayStart(day))) /
-                          60_000;
-                      const response =
-                        event.my_response === "needsAction"
-                          ? "Reply needed"
-                          : event.my_response === "tentative"
-                            ? "Maybe"
-                            : declined
-                              ? "Declined"
-                              : null;
-                      return (
-                        <article
-                          key={event._id}
-                          className={[
-                            "calendar-event",
-                            event.all_day && "is-all-day",
-                            past && "is-past",
-                            live && "is-live",
-                            declined && "is-declined",
-                            event.my_response === "tentative" && "is-tentative",
-                            event.my_response === "needsAction" &&
-                              "is-unanswered",
-                          ]
-                            .filter(Boolean)
-                            .join(" ")}
-                          style={{
-                            ["--calendar-color" as string]:
-                              calendar.color || "var(--m-accent)",
-                            ["--minutes" as string]: minutes,
-                          }}
-                        >
-                          <button
-                            className="calendar-event-open"
-                            data-event-id={event._id}
-                            onClick={() => open(event)}
-                          >
-                            <span className="calendar-event-time">
-                              {event.all_day ? (
-                                <>
-                                  All day
-                                  {span > 1 && (
-                                    <small>
-                                      Day {dayOfSpan} of {span}
-                                    </small>
-                                  )}
-                                </>
-                              ) : (
-                                <>
-                                  {eventTimeLabel(event, day)}
-                                  <small>{eventDuration(event)}</small>
-                                </>
-                              )}
-                            </span>
-                            <span className="calendar-event-content">
-                              <span className="calendar-event-title">
-                                {event.summary || "Untitled event"}
-                              </span>
-                              <span className="calendar-event-meta">
-                                {live && (
-                                  <b className="calendar-tag is-now">
-                                    Now ·{" "}
-                                    {eventDuration({
-                                      start: now,
-                                      end: event.end,
-                                    })}{" "}
-                                    left
-                                  </b>
-                                )}
-                                {response && (
-                                  <b className="calendar-tag is-response">
-                                    {response}
-                                  </b>
-                                )}
-                                {tags.map((tag) => (
-                                  <b className="calendar-tag" key={String(tag)}>
-                                    {tag}
-                                  </b>
-                                ))}
-                                <span className="calendar-event-where">
-                                  {[
-                                    calendar.summary,
-                                    sharedNames.has(calendar.summary) &&
-                                      state.accounts[event.account_id]?.email,
-                                    locationLabel(event.location),
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ")}
-                                </span>
-                              </span>
-                              {event.write_error ? (
-                                <small className="calendar-event-error">
-                                  {eventWriteProblem(event) === "refused"
-                                    ? "Change not saved"
-                                    : "Not synced · open to retry"}
-                                </small>
-                              ) : event.pending_outbound ? (
-                                <small className="calendar-pending">
-                                  Waiting to sync
-                                </small>
-                              ) : null}
-                            </span>
-                          </button>
-                          {join &&
-                            !declined &&
-                            event.end > now &&
-                            event.start <= now + 15 * 60000 && (
-                              <a
-                                className="calendar-inline-join"
-                                href={join}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                Join
-                              </a>
-                            )}
-                        </article>
-                      );
-                    })}
-                  </div>
-                </section>
-              </React.Fragment>
-            );
-          })
+          blocks.map((block) => (
+            <CalendarBlock key={block.day} block={block} context={context} />
+          ))
         )}
         {!!visible.length && days.at(-1)! < maximum && (
           <button
             className="calendar-load-more"
-            onClick={() => setCount((value) => value + 14)}
+            onClick={() => setCount((value) => value + PAGE)}
           >
             Show two more weeks
           </button>
@@ -819,7 +395,8 @@ export function Calendar(): React.ReactElement {
             <kbd>j</kbd>
             <kbd>k</kbd> move <kbd>↵</kbd> open <kbd>n</kbd> new <kbd>t</kbd>{" "}
             today <kbd>[</kbd>
-            <kbd>]</kbd> day
+            <kbd>]</kbd> day <kbd>-</kbd>
+            <kbd>=</kbd> zoom
           </p>
         )}
       </div>
@@ -845,11 +422,7 @@ export function Calendar(): React.ReactElement {
             account={state.accounts[selected.account_id]}
             onClose={closeDetail}
             onEdit={() => {
-              setDraft({
-                start: selected.start,
-                end: selected.end,
-                event: selected,
-              });
+              setDraft({ start: selected.start, end: selected.end, event: selected });
               mailStore.getState().setCalendarState({ calendarOpenId: null });
             }}
           />
@@ -858,20 +431,106 @@ export function Calendar(): React.ReactElement {
   );
 }
 
-function Chevron({
-  left,
-  down,
-}: {
-  left?: boolean;
-  down?: boolean;
-}): React.ReactElement {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className="calendar-chevron">
-      <path
-        d={
-          left ? "M14.5 6l-6 6 6 6" : down ? "M7 10l5 5 5-5" : "M9.5 6l6 6-6 6"
-        }
-      />
-    </svg>
+/** Wheel travel, in pixels, that moves the zoom one level: one notch of a
+ *  mouse wheel, or a deliberate pinch. */
+const WHEEL_STEP = 40;
+
+/** A row at the top of the feed: how far below the feed's top edge it
+ *  starts, or, when the edge cuts through it, how far down it the edge
+ *  falls (so a tall time-scaled row keeps the same moment at the top). */
+type ScrollAnchor = { element: Element; offset: number; fraction: number };
+
+/** Rows a zoom change keeps at the top: the same moment of the day. */
+const ZOOM_ROWS = ".calendar-event, .calendar-gap, .calendar-now-line, .calendar-day";
+
+/** Rows that survive a clock tick. A free row is re-keyed as its start
+ *  moves with the clock, and the now line moves itself. */
+const TICK_ROWS = ".calendar-event, .calendar-day";
+
+/** The first of `rows` the feed's top edge crosses or sits above; failing
+ *  that, the first day. None at the very top of the feed, which stays at
+ *  the top. */
+function scrollAnchor(feed: HTMLElement | null, selector: string): ScrollAnchor | null {
+  if (!feed || feed.scrollTop <= 0) return null;
+  const top = feed.getBoundingClientRect().top;
+  const rows = feed.querySelectorAll(selector);
+  let fallback: ScrollAnchor | null = null;
+  for (const element of rows) {
+    const box = element.getBoundingClientRect();
+    if (box.bottom <= top + 1) continue;
+    const anchor = {
+      element,
+      offset: Math.max(0, box.top - top),
+      fraction: box.top < top && box.height ? (top - box.top) / box.height : 0,
+    };
+    if (!element.classList.contains("calendar-day")) return anchor;
+    fallback ??= anchor;
+  }
+  return fallback;
+}
+
+/** Scrolls so the anchor's row sits where it was under the feed's top. */
+function restoreScrollAnchor(feed: HTMLElement, anchor: ScrollAnchor): void {
+  if (!anchor.element.isConnected) return;
+  const box = anchor.element.getBoundingClientRect();
+  const top = feed.getBoundingClientRect().top;
+  const moved = box.top + anchor.fraction * box.height - anchor.offset - top;
+  // Left alone when nothing moved, so a fling on a touch screen goes on.
+  if (Math.abs(moved) >= 0.5) feed.scrollTop += moved;
+}
+
+type DayRange = { first: string; last: string };
+
+/** The first and last day with a row on screen in the feed, ignoring a
+ *  sliver at either edge. */
+function visibleDays(feed: HTMLElement): DayRange | null {
+  const box = feed.getBoundingClientRect();
+  let first: string | null = null;
+  let last: string | null = null;
+  for (const section of feed.querySelectorAll<HTMLElement>("section[data-day]")) {
+    const rect = section.getBoundingClientRect();
+    if (rect.bottom <= box.top + 24) continue;
+    if (rect.top >= box.bottom - 24) break;
+    first ??= section.dataset.day!;
+    last = section.dataset.last ?? section.dataset.day!;
+  }
+  return first && last ? { first, last } : null;
+}
+
+/** Scrolls the feed so the row holding `day` sits at its top, with the
+ *  week or month heading that leads into it. */
+function scrollToDay(feed: HTMLElement | null, day: string): void {
+  if (!feed) return;
+  const section = Array.from(feed.querySelectorAll<HTMLElement>("section[data-day]")).find(
+    (row) => row.dataset.day! <= day && day <= (row.dataset.last ?? row.dataset.day!),
   );
+  if (!section) return;
+  let target: Element = section;
+  while (target.previousElementSibling?.matches(".calendar-week, .calendar-month"))
+    target = target.previousElementSibling;
+  const lead = target === section ? 0 : 12;
+  const top =
+    target.getBoundingClientRect().top - feed.getBoundingClientRect().top + feed.scrollTop - lead;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  feed.scrollTo({ top: Math.max(0, top), behavior: reduce ? "auto" : "smooth" });
+}
+
+/** j/k: move focus to the next or previous event in the feed, clamped at
+ *  the ends; from nothing focused, the first (down) or last (up). */
+function focusEvent(feed: HTMLElement | null, command: "down" | "up"): void {
+  const buttons = Array.from(
+    feed?.querySelectorAll<HTMLButtonElement>("[data-event-id]") ?? [],
+  );
+  const index = buttons.findIndex((button) => button === document.activeElement);
+  const step = command === "down" ? 1 : -1;
+  const next =
+    buttons[
+      index < 0
+        ? command === "down"
+          ? 0
+          : buttons.length - 1
+        : Math.max(0, Math.min(buttons.length - 1, index + step))
+    ];
+  next?.focus({ preventScroll: true });
+  next?.scrollIntoView({ block: "nearest" });
 }

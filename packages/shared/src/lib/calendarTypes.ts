@@ -72,6 +72,11 @@ export type CalendarPreferences = {
 
 export type CalendarMobileView = "list" | "day" | "month";
 
+/** How tightly the web timeline draws a day, tightest first: one-line rows,
+ *  the default rows, and rows sized to their duration on an hour scale. */
+export type CalendarZoom = "compact" | "comfortable" | "scaled";
+export const CALENDAR_ZOOMS: readonly CalendarZoom[] = ["compact", "comfortable", "scaled"];
+
 export type CalendarEventInput = {
   account_id: string;
   calendar_google_id: string;

@@ -1,4 +1,4 @@
-import type { Calendar, CalendarEvent, CalendarEventInput, CalendarMobileView } from "../lib/calendarTypes";
+import type { Calendar, CalendarEvent, CalendarEventInput, CalendarMobileView, CalendarZoom } from "../lib/calendarTypes";
 import { calendarErrorMessage, calendarKey, calendarPrefsOf, calendarWriteToast, hiddenCalendarKeys } from "../lib/calendar";
 import { meetingPreferences } from "../lib/meetingAlerts";
 import {
@@ -168,6 +168,8 @@ export type MailState = {
   setMeetingAlerts: (patch: { enabled?: boolean; minutesBefore?: number }) => void;
   /** The phone calendar's view mode, a synced pref beside the others. */
   setCalendarMobileView: (view: CalendarMobileView) => void;
+  /** The web timeline's density, a synced pref beside the others. */
+  setCalendarZoom: (zoom: CalendarZoom) => void;
   threads: Record<string, Thread>;
   /** Detail cache: messages per thread, keyed by thread gmail_id, date asc. */
   threadMessages: Record<string, Message[]>;
@@ -870,6 +872,11 @@ const creator = (set: any, get: any) => ({
     // switches views often, and a shared value would send back a stale copy
     // of what another device changed.
     s.setClientPref("calendarMobileView", view);
+  },
+  setCalendarZoom: (zoom: CalendarZoom) => {
+    const s = get() as MailState;
+    // Its own key for the same reason as calendarMobileView.
+    s.setClientPref("calendarZoom", zoom);
   },
   threads: {},
   threadMessages: {},

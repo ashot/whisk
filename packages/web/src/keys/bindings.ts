@@ -54,10 +54,11 @@ const calendarKeys = () => {
 export const BINDINGS: Binding[] = [
   // Union Mail asks Google for no calendar access yet: no Calendar view.
   ...(__BRAND__.embedded ? [] : [{ keys: "g e", context: READING, group: "Go to", description: "Calendar", handler: go("calendar") } as Binding]),
+  { keys: "+", context: "settings", when: calendarKeys, group: "Calendar", description: "Zoom in", hidden: true, handler: () => calendarCommand("zoom-in") },
   { keys: "g i", context: "settings", when: calendarKeys, group: "Calendar", description: "Inbox", handler: go("inbox") },
   { keys: "g ,", context: "settings", when: calendarKeys, group: "Calendar", description: "Settings", handler: () => S().setSettings(true) },
   { keys: "?", context: "settings", when: calendarKeys, group: "Calendar", description: "Keyboard help", handler: () => S().setHelp(true) },
-  ...([["n", "new", "New event"], ["t", "today", "Today"], ["j", "down", "Next event"], ["k", "up", "Previous event"], ["[", "previous", "Previous day"], ["]", "next", "Next day"]] as const).map(([keys, command, description]): Binding => ({ keys, context: "settings", when: calendarKeys, group: "Calendar", description, handler: () => calendarCommand(command) })),
+  ...([["n", "new", "New event"], ["t", "today", "Today"], ["j", "down", "Next event"], ["k", "up", "Previous event"], ["[", "previous", "Previous day"], ["]", "next", "Next day"], ["-", "zoom-out", "Zoom out"], ["=", "zoom-in", "Zoom in"]] as const).map(([keys, command, description]): Binding => ({ keys, context: "settings", when: calendarKeys, group: "Calendar", description, handler: () => calendarCommand(command) })),
   { keys: "T", context: READING, group: "Topics", description: "Move to topic…", handler: () => S().setClusterPicker(true) },
   { keys: "v", context: "list", group: "Topics", description: "Inbox as a list, or as topics", when: () => isInboxList(S().activeView), handler: () => { const s = S(); s.setInboxGrouped(!inboxGrouping(s).grouped); } },
   { keys: "h", context: "list", group: "Topics", description: "Hide or unhide the topic under the cursor", when: () => isInboxList(S().activeView) || S().activeView.startsWith("cluster:"), handler: () => S().hideFocusedTopic() },

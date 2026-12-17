@@ -29,7 +29,8 @@ export function anthropic(): Anthropic {
       "AI is not configured on this deployment (ANTHROPIC_API_KEY missing)",
     );
   }
-  if (client?.key !== key) client = { key, api: new Anthropic({ apiKey: key }) };
+  if (!client || client.key !== key)
+    client = { key, api: new Anthropic({ apiKey: key }) };
   return client.api;
 }
 

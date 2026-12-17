@@ -82,6 +82,7 @@ export const MAIL_PLATFORM_CONFIG: PlatformConfig = {
         calendarHidden: "local_wins",
         calendarMeetings: "local_wins",
         calendarMobileView: "local_wins",
+        calendarZoom: "local_wins",
         inbox: "local_wins",
         clustering: "local_wins",
         send_from: "local_wins",
