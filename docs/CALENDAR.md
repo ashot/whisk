@@ -19,7 +19,7 @@ Whisk Calendar opens as a vertical timeline. Calendars from every connected acco
 - `n` creates, `t` returns to today, `[` and `]` change the starting day, and `j`/`k` move between events. Enter opens the focused event.
 - The timeline covers recent days and the next two months. **Show two more weeks** extends the feed within that range.
 - Timed events use the computer’s timezone. All-day dates retain their calendar dates across timezones; the editor’s last day is inclusive.
-- Open an event for details, available join links, and invitation responses. Editing and deletion require organizer ownership and writable access. Recurring events are managed in Google Calendar; individual invitations can still be answered.
+- Open an event for details, available join links, and invitation responses. Editing and deletion require organizer ownership and writable access. Each occurrence of a repeating event can be edited, deleted or answered on its own. New series are created from the terminal (`whisk cal add --repeat`); the editor creates one-off events.
 - Creation and edits require a connection. Failed saves preserve the form. A save confirms Whisk accepted the change; real-account changes then queue for Google. Pending and failed provider writes remain visible and retryable.
 - Google Calendar access uses `calendar.events` and `calendar.calendarlist.readonly`. Existing Gmail accounts can reconnect from Calendar without replacing their mail connection.
 
@@ -50,10 +50,13 @@ whisk cal free tomorrow
 whisk cal calendars
 whisk cal add "Focus time" --start "tomorrow 9am" --duration 2h --from me@example.com
 whisk cal add "Away" --start 2026-10-01 --end 2026-10-03 --all-day --calendar Personal
+whisk cal add "Sitter" --start "mon 8am" --duration 4h --repeat weekly --on mo,we,fr --until 2027-05-29
+whisk cal add "Rent due" --start 2027-01-01 --all-day --repeat monthly
 whisk cal edit <event-id> --start "wed 3pm" --add-guests bo@example.com
 whisk cal edit <event-id> --location "" --notes "Agenda attached"
 whisk cal rsvp <event-id> maybe
 whisk cal rm <event-id> --yes
+whisk cal rm <event-id> --series
 whisk cal retry
 ```
 
@@ -61,7 +64,13 @@ Reads include all readable synced calendars in the selected account scope, indep
 
 Event ids are the Google ids the timeline prints; the local `_id` also works. When the same invitation exists in two connected accounts the id matches both, and `--account` picks one. `list` defaults to the next 14 days and covers at most 120; only the mirrored horizon (below) has events. `free` reports open time between 9:00 and 18:00 across every calendar, ignoring all-day and declined events.
 
-`edit` and `rm` follow the app's rule: only the organizer, on a writable calendar, and not a repeating event. `edit` sends only the fields given; moving `--start` keeps the length unless `--end` or `--duration` is given. Switching between `--all-day` and `--timed` needs a new `--start`. `--guests` replaces the list; `--add-guests` and `--remove-guests` adjust it. `rm` needs `--yes` when guests would get a cancellation. `rsvp` takes yes, maybe or no and only applies to invitations. Deleting and answering invitations are refused for connected-app logins; they stay the person's own. `retry` resends calendar writes that failed, and `show` reports a pending or failed write on the event.
+`edit` and `rm` follow the app's rule: only the organizer, on a writable calendar. On a repeating event they change that one occurrence; `rm --series` deletes every occurrence and the series at Google. `edit` sends only the fields given; moving `--start` keeps the length unless `--end` or `--duration` is given. Switching between `--all-day` and `--timed` needs a new `--start`. `--guests` replaces the list; `--add-guests` and `--remove-guests` adjust it. `rm` needs `--yes` when guests would get a cancellation. `rsvp` takes yes, maybe or no and only applies to invitations. Deleting and answering invitations are refused for connected-app logins; they stay the person's own. `retry` resends calendar writes that failed, and `show` reports a pending or failed write on the event.
+
+### Repeating events
+
+`--repeat` is daily, weekdays, weekly, monthly or yearly; `--every n` spaces it out, `--on mo,we,fr` picks weekly days (the start must be one of them), and `--until <day>` (inclusive) or `--count <n>` ends it; with neither it runs on. `--rrule` takes a raw rule instead. Timed series repeat in this computer's time zone, so 8 AM stays 8 AM across daylight saving. A monthly series on the 31st skips shorter months, as Google does.
+
+The backend accepts one RRULE with FREQ, INTERVAL, COUNT, UNTIL and weekly BYDAY, and refuses anything else rather than guess (`calendar/recurrence.ts`). It writes each occurrence in the mirrored window as its own row under the id Google gives that occurrence (`<series id>_<UTC start>`, or `_<date>` all-day), so the series is on every timeline before Google answers and sync later updates those rows in place; a full sync drops any row Google does not return. The series itself is kept as a row only to carry its create or delete to Google, and reads as deleted to every reader and to meeting alerts. Deleting a series made in Google writes such a row as the target.
 
 ## Backend boundaries
 

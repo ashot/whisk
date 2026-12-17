@@ -41,6 +41,12 @@ export function pickCalendar(
 
 export type EventOptions = {
   start: string;
+  repeat?: string;
+  every?: string;
+  on?: string;
+  until?: string;
+  count?: string;
+  rrule?: string;
   end?: string;
   duration?: string;
   allDay?: boolean;
@@ -147,6 +153,57 @@ export function eventInput(
     ...(opts.location ? { location: opts.location } : {}),
     ...(opts.notes ? { description: opts.notes } : {}),
   };
+}
+
+const DAYS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+const FREQ: Record<string, string> = { daily: "DAILY", weekdays: "WEEKLY", weekly: "WEEKLY", monthly: "MONTHLY", yearly: "YEARLY" };
+
+/** The RRULE a series' flags describe, or undefined for a one-off event. */
+export function repeatRule(
+  opts: Pick<EventOptions, "repeat" | "every" | "on" | "until" | "count" | "rrule">,
+  input: Pick<CalendarEventInput, "start" | "all_day">,
+  now = Date.now(),
+): string | undefined {
+  const flags = opts.repeat || opts.every || opts.on || opts.until || opts.count;
+  if (opts.rrule) {
+    if (flags) throw new Error("Use --rrule alone, or --repeat with --every/--on/--until/--count.");
+    return opts.rrule.toUpperCase().startsWith("RRULE:") ? opts.rrule : `RRULE:${opts.rrule}`;
+  }
+  if (!flags) return undefined;
+  const repeat = (opts.repeat ?? (opts.on ? "weekly" : "")).toLowerCase();
+  const freq = FREQ[repeat];
+  if (!freq) throw new Error("--repeat is daily, weekdays, weekly, monthly or yearly.");
+  const parts = [`FREQ=${freq}`];
+  if (opts.every) {
+    if (!/^\d+$/.test(opts.every) || +opts.every < 1 || +opts.every > 99) throw new Error("--every is a whole number from 1 to 99.");
+    if (+opts.every > 1) parts.push(`INTERVAL=${+opts.every}`);
+  }
+  const first = new Date(input.start)[input.all_day ? "getUTCDay" : "getDay"]();
+  let days = repeat === "weekdays" ? ["MO", "TU", "WE", "TH", "FR"] : undefined;
+  if (opts.on) {
+    if (freq !== "WEEKLY" || repeat === "weekdays") throw new Error("--on goes with --repeat weekly.");
+    days = opts.on.split(/[\s,]+/).filter(Boolean).map((d) => {
+      const day = DAYS.find((x) => d.toUpperCase().startsWith(x));
+      if (!day || d.length < 2) throw new Error(`--on takes days like mo,we,fr, not "${d}".`);
+      return day;
+    });
+  }
+  if (days) {
+    if (!days.includes(DAYS[first])) throw new Error(`The start falls on a ${DAYS[first]}; start on one of the repeat days (${days.join(",")}).`);
+    parts.push(`BYDAY=${[...new Set(days)].join(",")}`);
+  }
+  if (opts.until && opts.count) throw new Error("Use --until or --count, not both.");
+  if (opts.count) {
+    if (!/^\d+$/.test(opts.count) || +opts.count < 1 || +opts.count > 730) throw new Error("--count is how many times, 1 to 730.");
+    parts.push(`COUNT=${+opts.count}`);
+  }
+  if (opts.until) {
+    const day = dayKey(opts.until, now);
+    const stamp = input.all_day ? day.replace(/-/g, "") : new Date(localDayStart(addCalendarDays(day, 1)) - 1000).toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
+    if ((input.all_day ? utcDayStamp(day) : localDayStart(addCalendarDays(day, 1))) <= input.start) throw new Error("--until is the last day it repeats, on or after the start.");
+    parts.push(`UNTIL=${stamp}`);
+  }
+  return `RRULE:${parts.join(";")}`;
 }
 
 export type EditOptions = Partial<EventOptions> & {

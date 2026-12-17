@@ -11,7 +11,7 @@ export type CalendarOp = (
   | { op: "insert"; client_id: string; calendar_google_id: string; input?: EventWrite }
   | { op: "patch"; calendar_google_id: string; google_id: string; patch: Record<string, unknown> }
   | { op: "rsvp"; calendar_google_id: string; google_id: string; response: string }
-  | { op: "delete"; calendar_google_id: string; google_id: string }
+  | { op: "delete"; calendar_google_id: string; google_id: string; series?: boolean }
 ) & { event_id?: Id<"events"> };
 
 export async function runCalendarOutbound(ctx: Pick<ActionCtx, "runQuery" | "runMutation">, accountId: Id<"accounts">, accessToken: string, payload: CalendarOp): Promise<void> {
@@ -30,7 +30,7 @@ export async function runCalendarOutbound(ctx: Pick<ActionCtx, "runQuery" | "run
     });
     return;
   }
-  if (!canEdit(row, calendar)) throw new Error("This event is no longer editable by you");
+  if (!canEdit(row, calendar, payload.op === "insert" || (payload.op === "delete" && payload.series))) throw new Error("This event is no longer editable by you");
   if (payload.op === "insert") {
     if (row.deleted) return;
     const googleId = row.google_id.startsWith("local-event-")
