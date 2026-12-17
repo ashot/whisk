@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import type { Calendar } from "@mail/shared/src/lib/calendarTypes";
-import { pickCalendar, eventInput } from "./calendar";
+import type { Calendar, CalendarEvent } from "@mail/shared/src/lib/calendarTypes";
+import { dayKey, eventInput, eventPatch, findEvent, pickCalendar, rsvpResponse } from "./calendar";
 const calendar: Calendar = {
   _id: "c",
   account_id: "a",
@@ -106,4 +106,75 @@ test("natural-language calendar dates reject nonexistent wall times", () => {
   expect(eventInput("DST", calendar, { start: "24h" }, now).start).toBe(
     now + 86400000,
   );
+});
+
+const event: CalendarEvent = {
+  _id: "e1",
+  account_id: "a",
+  calendar_google_id: "work",
+  google_id: "g1",
+  summary: "Review",
+  start: Date.parse("2026-09-05T09:00:00-04:00"),
+  end: Date.parse("2026-09-05T10:00:00-04:00"),
+  all_day: false,
+  status: "confirmed",
+  attendees: [
+    { email: "me@example.com", self: true, organizer: true },
+    { email: "Ada@example.com", response_status: "accepted" },
+  ],
+  updated_at: 1,
+};
+
+test("edits send only what changed and keep the length when moving", () => {
+  expect(eventPatch(event, { title: " Retro " })).toEqual({ summary: "Retro" });
+  const moved = eventPatch(event, { start: "2026-09-06T14:00" });
+  expect(moved).toEqual({
+    start: Date.parse("2026-09-06T14:00:00-04:00"),
+    end: Date.parse("2026-09-06T15:00:00-04:00"),
+    all_day: false,
+  });
+  expect(eventPatch(event, { duration: "2h" }).end).toBe(event.start + 7_200_000);
+  expect(eventPatch(event, { location: "", notes: "Agenda" })).toEqual({ location: "", description: "Agenda" });
+});
+
+test("edits switch between all-day and timed only with a new start", () => {
+  expect(() => eventPatch(event, { allDay: true })).toThrow("Give --start");
+  expect(eventPatch(event, { allDay: true, start: "2026-09-07" })).toEqual({
+    start: Date.UTC(2026, 8, 7),
+    end: Date.UTC(2026, 8, 8),
+    all_day: true,
+  });
+  const allDay = { ...event, all_day: true, start: Date.UTC(2026, 8, 7), end: Date.UTC(2026, 8, 9) };
+  expect(eventPatch(allDay, { start: "2026-09-10" }).end).toBe(Date.UTC(2026, 8, 12));
+  expect(() => eventPatch(allDay, { timed: true })).toThrow("Give --start");
+  expect(eventPatch(allDay, { timed: true, start: "2026-09-10T09:00" }).all_day).toBe(false);
+});
+
+test("guest edits add, remove or replace, and nothing to change fails", () => {
+  expect(eventPatch(event, { addGuests: "bo@example.com", removeGuests: "ada@example.com" }).attendees).toEqual([
+    "me@example.com",
+    "bo@example.com",
+  ]);
+  expect(eventPatch(event, { guests: "" }).attendees).toEqual([]);
+  expect(() => eventPatch(event, { guests: "x@example.com", addGuests: "y@example.com" })).toThrow();
+  expect(() => eventPatch(event, {})).toThrow("Nothing to change");
+  expect(() => eventPatch(event, { title: " " })).toThrow();
+  expect(() => eventPatch(event, { end: "2026-09-05T08:00" })).toThrow("Use valid dates");
+});
+
+test("rsvp answers, day keys and event lookup", () => {
+  expect(rsvpResponse("YES")).toBe("accepted");
+  expect(rsvpResponse("maybe")).toBe("tentative");
+  expect(rsvpResponse("no")).toBe("declined");
+  expect(() => rsvpResponse("sure")).toThrow();
+  const now = Date.parse("2026-09-05T12:00:00-04:00");
+  expect(dayKey("today", now)).toBe("2026-09-05");
+  expect(dayKey("tomorrow", now)).toBe("2026-09-06");
+  expect(dayKey("2026-12-01", now)).toBe("2026-12-01");
+  expect(() => dayKey("2026-02-30", now)).toThrow();
+  expect(() => dayKey("someday", now)).toThrow();
+  expect(findEvent([event], "g1")).toBe(event);
+  expect(findEvent([event], "e1")).toBe(event);
+  expect(() => findEvent([event, { ...event, _id: "e2", account_id: "b" }], "g1")).toThrow("--account");
+  expect(() => findEvent([event], "nope")).toThrow("No event");
 });

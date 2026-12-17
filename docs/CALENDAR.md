@@ -43,12 +43,25 @@ Alerts follow the shared notification master switch, account switches, quiet hou
 whisk cal
 whisk cal today --account work
 whisk cal week --json
+whisk cal list --from fri --days 3 --search standup
+whisk cal list --from 2026-10-01 --to 2026-10-31
+whisk cal show <event-id>
+whisk cal free tomorrow
 whisk cal calendars
 whisk cal add "Focus time" --start "tomorrow 9am" --duration 2h --from me@example.com
 whisk cal add "Away" --start 2026-10-01 --end 2026-10-03 --all-day --calendar Personal
+whisk cal edit <event-id> --start "wed 3pm" --add-guests bo@example.com
+whisk cal edit <event-id> --location "" --notes "Agenda attached"
+whisk cal rsvp <event-id> maybe
+whisk cal rm <event-id> --yes
+whisk cal retry
 ```
 
 Reads include all readable synced calendars in the selected account scope, independent of the web view’s hidden-source preferences. `week` means today plus the next six days. `--from` is required when multiple accounts are connected. Creation defaults to the account’s writable primary calendar, otherwise an unambiguous writable calendar; `--calendar` accepts its exact name or id. `--guests` sends invitations on real accounts. All-day CLI ends are **exclusive**: the example covers October 1 and 2. ISO timestamps can specify offsets; local timestamps reject nonexistent spring-forward times.
+
+Event ids are the Google ids the timeline prints; the local `_id` also works. When the same invitation exists in two connected accounts the id matches both, and `--account` picks one. `list` defaults to the next 14 days and covers at most 120; only the mirrored horizon (below) has events. `free` reports open time between 9:00 and 18:00 across every calendar, ignoring all-day and declined events.
+
+`edit` and `rm` follow the app's rule: only the organizer, on a writable calendar, and not a repeating event. `edit` sends only the fields given; moving `--start` keeps the length unless `--end` or `--duration` is given. Switching between `--all-day` and `--timed` needs a new `--start`. `--guests` replaces the list; `--add-guests` and `--remove-guests` adjust it. `rm` needs `--yes` when guests would get a cancellation. `rsvp` takes yes, maybe or no and only applies to invitations. Deleting and answering invitations are refused for connected-app logins; they stay the person's own. `retry` resends calendar writes that failed, and `show` reports a pending or failed write on the event.
 
 ## Backend boundaries
 
