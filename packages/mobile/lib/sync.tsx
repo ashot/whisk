@@ -17,6 +17,7 @@ import { setPlatformEnv } from "@mail/shared/src/env";
 import { convexClient } from "./convex";
 import { sqliteKV } from "./kv";
 import { readLogin, restoreLogin, saveLogin } from "./login";
+import { bindWidgets } from "./widgets";
 
 // The native mirror of web's ConvexSync: persistence + token restore + live
 // subscriptions + dispatch binding, minus everything DOM. The store itself is
@@ -153,6 +154,9 @@ export function boot(): void {
     if (token) mailStore.getState().setAuthToken(token);
     mailStore.getState().setHydrated();
   });
+
+  // The home and lock screen widgets render from a snapshot of this store.
+  bindWidgets();
 
   // Buffered KV writes must land before a background kill.
   AppState.addEventListener("change", (next) => {
