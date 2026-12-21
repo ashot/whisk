@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { EventMap, mappablePlace } from "./calendar/EventEmbeds";
 import {
   editableEvent,
   eventRelative,
@@ -54,6 +55,7 @@ export function EventDetail({
   const join = eventJoinUrl(event);
   const relative = eventRelative(event);
   const locationUrl = safeCalendarUrl(event.location?.trim());
+  const place = mappablePlace(event);
   const replies = guestRepliesLine(guestReplies(event.attendees));
   const guests = sortedGuests(event.attendees);
   const provider = safeCalendarUrl(event.html_link);
@@ -255,19 +257,10 @@ export function EventDetail({
                   {locationLabel(event.location)} ↗
                 </a>
               ) : (
-                <>
-                  {event.location}{" "}
-                  <a
-                    className="calendar-detail-link"
-                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(event.location)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Map ↗
-                  </a>
-                </>
+                event.location
               )}
             </p>
+            {place && <EventMap place={place} tall />}
           </section>
         )}
         {event.description && (

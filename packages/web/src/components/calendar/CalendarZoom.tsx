@@ -1,12 +1,10 @@
 import React from "react";
 import { CALENDAR_ZOOMS, type CalendarZoom } from "@mail/shared/src/lib/calendarTypes";
-import type { ScaledSlot } from "@mail/shared/src/lib/calendarTimeline";
-import { hourLabel } from "./format";
 
 export const ZOOM_LABELS: Record<CalendarZoom, string> = {
-  compact: "Compact",
-  comfortable: "Comfortable",
-  scaled: "Time scaled",
+  compact: "List",
+  comfortable: "Feed",
+  scaled: "Timeline",
 };
 
 /** The next density in `direction`, or the same one at either end. */
@@ -62,66 +60,5 @@ export function CalendarZoomControl({
         </button>
       ))}
     </div>
-  );
-}
-
-/** The vars a time-scaled entry sizes itself by. */
-export function scaleStyle(slot: ScaledSlot | undefined): React.CSSProperties | undefined {
-  if (!slot) return undefined;
-  const style: Record<string, number> = { "--lead": slot.lead, "--span": slot.span };
-  if (slot.at !== null)
-    Object.assign(style, { "--at": slot.at, "--column": slot.column, "--columns": slot.columns });
-  return style as React.CSSProperties;
-}
-
-/** Where a mark sits on its entry: minutes above its top, or a fraction of
- *  the way down it. */
-function markStyle(mark: { above: number | null; fraction: number | null }): React.CSSProperties {
-  return mark.above !== null
-    ? { top: `calc(${-mark.above} * var(--calendar-hour) / 60)` }
-    : ({ ["--tick-at" as string]: mark.fraction } as React.CSSProperties);
-}
-
-/** Hour marks on the spine for one time-scaled entry: in the free time
- *  above it, or down its length. */
-export function ScaleTicks({
-  slot,
-  clearTop = 0,
-}: {
-  slot: ScaledSlot | undefined;
-  /** Drawn minutes at the entry's top where its own words sit: an hour
-   *  there keeps its notch but runs no rule across them. */
-  clearTop?: number;
-}): React.ReactElement | null {
-  if (!slot || (!slot.ticks.length && !slot.folds.length && slot.now === null)) return null;
-  return (
-    <>
-      {slot.now !== null && (
-        <span
-          className="calendar-tick is-now"
-          aria-hidden
-          style={{ ["--tick-at" as string]: slot.now } as React.CSSProperties}
-        />
-      )}
-      {slot.ticks.map((tick) => (
-        <span
-          key={tick.at}
-          className={`calendar-tick${tick.free && !(tick.fraction !== null && tick.fraction * slot.span < clearTop) ? " is-free" : ""}`}
-          aria-hidden
-          style={markStyle(tick)}
-        >
-          <span>{hourLabel.format(tick.at)}</span>
-        </span>
-      ))}
-      {/* A long free stretch cut short: a break across the spine. */}
-      {slot.folds.map((fold) => (
-        <span
-          key={`fold-${fold.above ?? fold.fraction}`}
-          className="calendar-tick is-fold"
-          aria-hidden
-          style={markStyle(fold)}
-        />
-      ))}
-    </>
   );
 }

@@ -2,21 +2,18 @@ import React from "react";
 import { eventDuration } from "@mail/shared/src/lib/calendar";
 import { eventCalendar, type CalendarView } from "@mail/shared/src/lib/calendarLayout";
 import {
-  agendaScale,
   DAY_PART_LABELS,
-  foldDeclined,
   type AgendaBlock,
   type AgendaDay,
   type AgendaEntry,
   type AgendaEventEntry,
   type AgendaWeek,
-  type ScaledSlot,
 } from "@mail/shared/src/lib/calendarTimeline";
 import type { CalendarEvent, CalendarZoom } from "@mail/shared/src/lib/calendarTypes";
 import type { Account } from "../../store/types";
 import { CalendarEventRow } from "./CalendarEventRow";
-import { CalendarGap, CalendarNowLine, GAP_WORDS } from "./CalendarGap";
-import { scaleStyle, ScaleTicks } from "./CalendarZoom";
+import { CalendarGap, CalendarNowLine } from "./CalendarGap";
+import { CalendarTimeGrid } from "./CalendarTimeGrid";
 import {
   clock,
   dayRangeLabel,
@@ -35,7 +32,9 @@ export type DayContext = {
   now: number;
   canCreate: boolean;
   zoom: CalendarZoom;
-  onCreate: (day: string, slot?: { start: number; end: number }) => void;
+  /** A new event on `day`. A slot from free time is trimmed to a half
+   *  hour; an exact one (picked on the timeline) is kept as it is. */
+  onCreate: (day: string, slot?: { start: number; end: number }, exact?: boolean) => void;
   onOpen: (event: CalendarEvent) => void;
 };
 
@@ -162,12 +161,7 @@ export function CalendarDay({
   const isAllDay = (entry: AgendaEntry) => entry.kind === "event" && entry.event.all_day;
   const allDay = layout.entries.filter(isAllDay);
   const scaled = context.zoom === "scaled";
-  const listed = layout.entries.filter((entry) => !isAllDay(entry));
-  // Only the time-scaled view sizes entries by their minutes, and there a
-  // declined event drawn during another sits over it rather than after it.
-  const timed = scaled ? foldDeclined(listed) : listed;
-  const scale = scaled ? agendaScale(timed, day, context.now) : undefined;
-  const labels = scale ? labelPlacement(timed, scale) : undefined;
+  const timed = layout.entries.filter((entry) => !isAllDay(entry));
   return (
     <section
       className={`calendar-day${isToday ? " is-today" : ""}${isPast ? " is-past" : ""}${weekend ? " is-weekend" : ""}`}
@@ -195,13 +189,15 @@ export function CalendarDay({
         )}
       </header>
       <div className="calendar-day-body">
-        {layout.empty && <p className="calendar-day-empty">Nothing scheduled</p>}
+        {layout.empty && !scaled && <p className="calendar-day-empty">Nothing scheduled</p>}
         {allDay.map((entry) => renderEntry(entry, day, context))}
-        {timed.length > 0 && (
+        {scaled ? (
+          <CalendarTimeGrid layout={layout} context={context} />
+        ) : timed.length > 0 && (
           <div
             className={`calendar-timed${timed.some((entry) => entry.kind === "event" || entry.kind === "overlap") ? " has-spine" : ""}`}
           >
-            {timed.map((entry) => renderEntry(entry, day, context, scale, labels?.get(entry)))}
+            {timed.map((entry) => renderEntry(entry, day, context))}
           </div>
         )}
       </div>
@@ -209,74 +205,23 @@ export function CalendarDay({
   );
 }
 
-/** Where a part or overlap label goes on the time scale. Before anything
- *  takes time it stays in the flow; after that it takes no height, so the
- *  hours stay evenly spaced. It sits in the free time above its entry when
- *  that is tall enough; a part label can instead sit under the time of a
- *  free row it starts with. Otherwise only its mark shows. */
-type LabelPlacement = "flow" | "above" | "below" | "hidden";
-
-/** Free minutes a label needs above its entry: its 16px line, with room to
- *  spare at the smaller 60px hour. */
-const LABEL_ROOM = 20;
-
-
-function labelPlacement(
-  timed: AgendaEntry[],
-  scale: Map<AgendaEntry, ScaledSlot>,
-): Map<AgendaEntry, LabelPlacement> {
-  const out = new Map<AgendaEntry, LabelPlacement>();
-  let started = false;
-  timed.forEach((entry, index) => {
-    if (entry.kind === "part" || entry.kind === "overlap") {
-      // An overlap's label sits at the right, so it shares the band above
-      // with a part label just before it.
-      // A free row just above gives its lower part too: its own words sit
-      // at its top.
-      let room = scale.get(entry)?.lead ?? 0;
-      let above = timed[index - 1];
-      if (entry.kind === "overlap" && above?.kind === "part") {
-        room += scale.get(above)?.lead ?? 0;
-        above = timed[index - 2];
-      }
-      if (above?.kind === "gap") room += Math.max(0, (scale.get(above)?.span ?? 0) - GAP_WORDS);
-      const next = timed[index + 1];
-      const below =
-        entry.kind === "part" &&
-        next?.kind === "gap" &&
-        (scale.get(next)?.span ?? 0) >= GAP_WORDS + LABEL_ROOM;
-      out.set(
-        entry,
-        !started ? "flow" : room >= LABEL_ROOM ? "above" : below ? "below" : "hidden",
-      );
-    }
-    if (entry.kind !== "part") started = true;
-  });
-  return out;
-}
-
 /** One entry of a day's timeline, keyed by what it is and when. */
 function renderEntry(
   entry: AgendaEntry,
   day: string,
   context: DayContext,
-  scale?: Map<AgendaEntry, ScaledSlot>,
-  label: LabelPlacement = "flow",
 ): React.ReactElement {
-  const slot = scale?.get(entry);
   switch (entry.kind) {
     case "now":
-      return <CalendarNowLine key="now" at={entry.at} slot={slot} />;
+      return <CalendarNowLine key="now" at={entry.at} />;
     case "part":
       return (
         <div
           key={`part-${entry.part}`}
-          className={`calendar-part${label === "flow" ? "" : ` is-${label}`}`}
+          className="calendar-part"
           data-part={entry.part}
-          style={scaleStyle(slot)}
         >
           <span>{DAY_PART_LABELS[entry.part]}</span>
-          <ScaleTicks slot={slot} />
         </div>
       );
     case "gap":
@@ -286,13 +231,12 @@ function renderEntry(
           day={day}
           start={entry.start}
           end={entry.end}
-          slot={slot}
           onCreate={(range) => context.onCreate(day, range)}
         />
       );
     case "event":
       return (
-        <EventEntry key={entry.event._id} entry={entry} day={day} context={context} slot={slot} />
+        <EventEntry key={entry.event._id} entry={entry} day={day} context={context} />
       );
     case "overlap": {
       const range = clock.formatRange(entry.start, entry.end);
@@ -303,22 +247,17 @@ function renderEntry(
             entry={event}
             day={day}
             context={context}
-            slot={scale?.get(event)}
           />
         ));
       const [host, ...during] = entry.host ? entry.events : [];
-      // On the time scale a declined event during another is laid out the
-      // same way, though nothing overlaps: no label, no bracket.
       const overlaps = entry.count > 1;
       return (
         <div
           key={`overlap-${entry.start}`}
-          className={`calendar-overlap${host ? " has-host" : ""}${overlaps ? "" : " is-declined-only"}${label === "flow" ? "" : ` label-${label}`}`}
+          className={`calendar-overlap${host ? " has-host" : ""}${overlaps ? "" : " is-declined-only"}`}
           role="group"
           aria-label={overlaps ? `${entry.count} events overlap, ${range}` : range}
-          style={scaleStyle(slot)}
         >
-          <ScaleTicks slot={slot} />
           {overlaps && (
             <div className="calendar-overlap-label" aria-hidden>
               <span>Overlap</span> {range}
@@ -342,12 +281,10 @@ function EventEntry({
   entry,
   day,
   context,
-  slot,
 }: {
   entry: AgendaEventEntry;
   day: string;
   context: DayContext;
-  slot?: ScaledSlot;
 }): React.ReactElement {
   const { event } = entry;
   const calendar = eventCalendar(context.view, event)!;
@@ -363,7 +300,7 @@ function EventEntry({
           ? context.accounts[event.account_id]?.email
           : undefined
       }
-      slot={slot}
+      rich={context.zoom === "comfortable" && !entry.facts.past && !entry.facts.declined}
       onOpen={context.onOpen}
     />
   );

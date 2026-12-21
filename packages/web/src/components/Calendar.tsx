@@ -33,8 +33,10 @@ import { CalendarToolbar } from "./calendar/CalendarToolbar";
 import { showAllCalendars } from "./calendar/CalendarSources";
 import { CalendarBlock, type DayContext } from "./calendar/CalendarDay";
 import { CalendarOverview } from "./calendar/CalendarOverview";
+import { CalendarQuickAdd } from "./calendar/CalendarQuickAdd";
 import { stepZoom } from "./calendar/CalendarZoom";
 import "../design/calendar.css";
+import "../design/calendarTimeline.css";
 
 type Draft = { start: number; end: number; event?: CalendarEvent };
 
@@ -164,12 +166,12 @@ export function Calendar(): React.ReactElement {
     }
     scrollToDay(feed.current, day);
   };
-  const create = (day = anchor, slot?: { start: number; end: number }) => {
+  const create = (day = anchor, slot?: { start: number; end: number }, exact = false) => {
     if (!canCreate) return;
     rememberFocus();
     setDraft(
       slot
-        ? { start: slot.start, end: Math.min(slot.end, slot.start + 30 * 60000) }
+        ? { start: slot.start, end: exact ? slot.end : Math.min(slot.end, slot.start + 30 * 60000) }
         : defaultEventTime(day, shownEvents, Date.now()),
     );
   };
@@ -312,6 +314,13 @@ export function Calendar(): React.ReactElement {
         onNavigate={navigate}
         onCreate={() => create()}
       />
+      {canCreate && (
+        <CalendarQuickAdd
+          calendars={writable}
+          onAdded={saved}
+          onDetails={(range) => create(localDayKey(range.start), range, true)}
+        />
+      )}
       <CalendarToolbar
         accounts={accounts}
         calendars={calendars}
@@ -441,11 +450,12 @@ const WHEEL_STEP = 40;
 type ScrollAnchor = { element: Element; offset: number; fraction: number };
 
 /** Rows a zoom change keeps at the top: the same moment of the day. */
-const ZOOM_ROWS = ".calendar-event, .calendar-gap, .calendar-now-line, .calendar-day";
+const ZOOM_ROWS =
+  ".calendar-event, .calendar-grid-event, .calendar-gap, .calendar-now-line, .calendar-day";
 
 /** Rows that survive a clock tick. A free row is re-keyed as its start
  *  moves with the clock, and the now line moves itself. */
-const TICK_ROWS = ".calendar-event, .calendar-day";
+const TICK_ROWS = ".calendar-event, .calendar-grid-event, .calendar-day";
 
 /** The first of `rows` the feed's top edge crosses or sits above; failing
  *  that, the first day. None at the very top of the feed, which stays at

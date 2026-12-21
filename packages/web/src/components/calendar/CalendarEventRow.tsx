@@ -7,9 +7,9 @@ import {
   locationLabel,
 } from "@mail/shared/src/lib/calendar";
 import { eventWriteProblem } from "@mail/shared/src/lib/calendarLayout";
-import type { AgendaEventFacts, ScaledSlot } from "@mail/shared/src/lib/calendarTimeline";
+import type { AgendaEventFacts } from "@mail/shared/src/lib/calendarTimeline";
 import { dayRangeLabel } from "./format";
-import { scaleStyle, ScaleTicks } from "./CalendarZoom";
+import { EventEmbeds } from "./EventEmbeds";
 import type {
   Calendar as CalendarRow,
   CalendarEvent,
@@ -23,8 +23,8 @@ type Props = {
   calendar: CalendarRow;
   /** The account's email, when the calendar's name alone is ambiguous. */
   owner?: string;
-  /** Where it sits on the hour scale, in the time-scaled view. */
-  slot?: ScaledSlot;
+  /** Show who is coming, a map and link previews under the row. */
+  rich?: boolean;
   onOpen: (event: CalendarEvent) => void;
 };
 
@@ -36,7 +36,7 @@ export function CalendarEventRow({
   now,
   calendar,
   owner,
-  slot,
+  rich = false,
   onOpen,
 }: Props): React.ReactElement {
   const { live, past, declined, span, dayOfSpan, continues, minutes, response } = facts;
@@ -52,25 +52,18 @@ export function CalendarEventRow({
         spans && dayOfSpan < span && "is-continuing",
         past && "is-past",
         live && "is-live",
-        // On the hour scale a short event is too short for two lines.
-        slot && slot.span < 45 && "is-brief",
-        // Two lines fit under an hour only when packed close.
-        slot && slot.span < 60 && "is-snug",
-        // Side by side with others, a card gives up its time column.
-        slot && slot.columns > 1 && "is-columned",
         declined && "is-declined",
         event.my_response === "tentative" && "is-tentative",
         event.my_response === "needsAction" && "is-unanswered",
+        rich && "is-rich",
       ]
         .filter(Boolean)
         .join(" ")}
       style={{
         ["--calendar-color" as string]: calendar.color || "var(--m-accent)",
         ["--minutes" as string]: minutes,
-        ...scaleStyle(slot),
       }}
     >
-      <ScaleTicks slot={slot} />
       <button
         className="calendar-event-open"
         data-event-id={event._id}
@@ -137,6 +130,7 @@ export function CalendarEventRow({
           Join
         </a>
       )}
+      {rich && <EventEmbeds event={event} />}
     </article>
   );
 }
