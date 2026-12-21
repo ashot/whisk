@@ -326,9 +326,62 @@ describe("pruneAbsentScope", () => {
       pruneAbsentScope: inScope,
     });
     expect(table.b).toBeUndefined();
-    expect(pending["items:b"]).toEqual({ type: "exclude", ts: expect.any(Number) } as any);
+    expect(pending["items:b"]).toEqual({ type: "exclude", ts: expect.any(Number), pruned: true } as any);
     // Out-of-scope rows keep the normal delta behavior.
     expect(table.c).toBe(prev.c);
+  });
+
+  it("a pruned row comes back when a later complete answer for its scope carries it, never from a plain overlay", () => {
+    const first = applySyncTable("items", [row("a", { status: "in" })], {}, prev, { isDelta: true, pruneAbsentScope: inScope });
+    expect(first.table.b).toBeUndefined();
+    // A plain delta overlay may be stale: b stays gone.
+    const stale = applySyncTable("items", [row("b", { status: "in" })], first.pending, first.table, { isDelta: true });
+    expect(stale.table.b).toBeUndefined();
+    // The scope's own later answer carries b: its newer word lifts the prune (a wrong answer, corrected).
+    const back = applySyncTable("items", [row("a", { status: "in" }), row("b", { status: "in" })], first.pending, first.table, { isDelta: true, pruneAbsentScope: inScope });
+    expect(back.table.b).toEqual(row("b", { status: "in" }));
+    expect(back.pending["items:b"]).toBeUndefined();
+  });
+
+  it("an exclude a person's delete planted still holds against a push that carries the row", () => {
+    const pending: Record<string, PendingEntry> = { "items:b": { type: "exclude", ts: 1 } };
+    const { table } = applySyncTable("items", [row("b", { status: "in" })], pending, prev, { isDelta: true });
+    expect(table.b).toBeUndefined();
+  });
+
+  describe("incomingLiftsExcludes", () => {
+    const left: Record<string, PendingEntry> = { "items:b": { type: "exclude", ts: 1 }, "items:c": { type: "exclude", ts: 1 } };
+    const gone = { a: prev.a };
+
+    it("lifts the tombstone of each row the push carries, and only those", () => {
+      const { table, pending } = applySyncTable("items", [row("b", { status: "in" })], left, gone, { isDelta: true, incomingLiftsExcludes: true });
+      expect(table.b).toEqual(row("b", { status: "in" }));
+      expect(pending["items:b"]).toBeUndefined();
+      expect(pending["items:c"]).toEqual(left["items:c"]);
+      expect(table.a).toBe(gone.a);
+    });
+
+    it("lifts a prune's tombstone from a plain overlay too", () => {
+      const pruned: Record<string, PendingEntry> = { "items:b": { type: "exclude", ts: 1, pruned: true } as any };
+      const { table, pending } = applySyncTable("items", [row("b")], pruned, gone, { isDelta: true, incomingLiftsExcludes: true });
+      expect(table.b).toEqual(row("b"));
+      expect(pending["items:b"]).toBeUndefined();
+    });
+
+    it("lands the lifted row through the merge, so its field locks still hold", () => {
+      const locked: Record<string, PendingEntry> = { ...left, "items:b:title": { type: "field", value: "mine" } };
+      const { table, pending } = applySyncTable("items", [row("b", { title: "server" })], locked, gone, { isDelta: true, incomingLiftsExcludes: true });
+      expect(table.b.title).toBe("mine");
+      expect(pending["items:b:title"]).toBeDefined();
+    });
+
+    it("works the same in a snapshot push and a scoped prune", () => {
+      const snap = applySyncTable("items", [row("a"), row("b")], left, gone, { incomingLiftsExcludes: true });
+      expect(Object.keys(snap.table).sort()).toEqual(["a", "b"]);
+      const scoped = applySyncTable("items", [row("b", { status: "in" })], left, gone, { isDelta: true, pruneAbsentScope: inScope, incomingLiftsExcludes: true });
+      expect(scoped.table.b).toBeDefined();
+      expect(scoped.pending["items:b"]).toBeUndefined();
+    });
   });
 
   it("never prunes a row with local pending state", () => {
@@ -498,5 +551,19 @@ describe("scalar comparison key shapes", () => {
     const result = applySyncTable("rows", [row], { "rows:one:title": { type: "field", value: "One", ts: 1 } }, prev, { isDelta: true });
     expect(result.table).toBe(prev);
     expect(result.pending).toEqual({});
+  });
+});
+
+describe("review 6: record and patch syncs keep the stale-version guard of a landed lock", () => {
+  const lock = { type: "field" as const, value: 2, ts: 1, lock: "l.1", landed: true as const };
+  it("applySyncRecord: a record older than the row shown does not retire it", () => {
+    const r = applySyncRecord("items", "a", { _id: "a", n: 0, updated_at: 4 }, { "items:a:n": lock }, undefined, { _id: "a", n: 2, updated_at: 5 });
+    expect(r.record.n).toBe(2);
+    expect(r.pending["items:a:n"]).toBeDefined();
+  });
+  it("applySyncPatch: a patch older than the row shown does not retire it", () => {
+    const r = applySyncPatch("items", "a", { n: 0, updated_at: 4 }, [], { "items:a:n": lock }, undefined, { _id: "a", n: 2, updated_at: 5 });
+    expect(r.fields.n).toBe(2);
+    expect(r.pending["items:a:n"]).toBeDefined();
   });
 });

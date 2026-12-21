@@ -6,6 +6,7 @@ import { hasCalendarScope } from "../gmail/oauth";
 import { EventWrite, conferenceUrl } from "./api";
 import { WINDOW_FUTURE_MS, WINDOW_PAST_MS, scheduleReconcile } from "./sync";
 import { expandSeries, parseRule, ruleLine, validTimeZone } from "./recurrence";
+import { type SeriesEdit, planMakeSeries, planSeriesDelete, planSeriesEdit } from "@mail/shared/src/lib/seriesPlan";
 import { internal } from "../_generated/api";
 
 type Ctx = Pick<MutationCtx, "db" | "scheduler">;
@@ -156,11 +157,23 @@ export async function createEvent(ctx: Ctx, { account }: { account: Doc<"account
   for (const o of occurrences) {
     await ctx.db.insert("events", {
       ...shared, start: o.start, end: o.end, google_id: `${googleId}_${o.id_suffix}`,
-      recurring_event_id: googleId, local_written_at: now, updated_at: now,
+      client_id: `${clientId}_${o.id_suffix}`, recurring_event_id: googleId,
+      series: { recurrence: series!.recurrence, start: input.start, end: input.end, all_day: input.all_day, ...("time_zone" in series! ? { time_zone: series!.time_zone } : {}) },
+      local_written_at: now, updated_at: now,
     });
   }
   await queue(ctx, account, (await ctx.db.get(id))!, { op: "insert", client_id: clientId, input: { ...input, ...series } });
   return { event_id: id, google_id: googleId, client_id: clientId };
+}
+
+/** Which part of a repeating event a write covers. Absent or "one" is the
+ *  occurrence named; `series: true` is the older spelling of "all". */
+function seriesScope(args: any): "following" | "all" | undefined {
+  if (args?.series === true) return "all";
+  const scope = args?.scope;
+  if (scope === undefined || scope === "one") return undefined;
+  if (scope !== "following" && scope !== "all") throw new Error("scope must be one, following or all");
+  return scope;
 }
 
 async function target(ctx: Ctx, account: Doc<"accounts">, args: any) {
@@ -173,6 +186,9 @@ async function target(ctx: Ctx, account: Doc<"accounts">, args: any) {
 
 export async function updateEvent(ctx: Ctx, { account }: { account: Doc<"accounts"> }, args: any) {
   const { calendar, event } = await target(ctx, account, args);
+  const scope = seriesScope(args);
+  if ((scope || args?.patch?.recurrence) && await alreadyWritten(ctx, account, args.client_id)) return { event_id: event._id, updated: true };
+  if (scope) return await updateSeries(ctx, account, calendar, event, args, scope);
   if (!canEdit(event, calendar)) throw new Error("Only the organizer can edit an event in a writable calendar");
   if (event.deleted) throw new Error("Event was deleted");
   const patch = args.patch ?? args;
@@ -187,22 +203,61 @@ export async function updateEvent(ctx: Ctx, { account }: { account: Doc<"account
     attendees: "attendees" in changes ? input.attendees!.map(email => event.attendees.find(a => a.email.toLowerCase() === email) ?? { email, response_status: "needsAction" }) : event.attendees,
     conference_url: conferenceUrl({ id: event.google_id, hangoutLink: event.native_conference_url, location: input.location, description: input.description }),
   });
+  if (Array.isArray(patch.recurrence) && !event.recurring_event_id) {
+    // A one-off event starts repeating: it becomes the series' first
+    // occurrence (shared lib/seriesPlan planMakeSeries).
+    const clientId = boundedText(args?.client_id, "client_id", 200, true);
+    if (patch.recurrence.length !== 1 || typeof patch.recurrence[0] !== "string") throw new Error("Give one repeat rule");
+    const lines = [ruleLine(parseRule(patch.recurrence[0], input.all_day), input.all_day)];
+    const zone = input.all_day ? undefined : validTimeZone(args.time_zone);
+    const now = Date.now();
+    const made = planMakeSeries({ ...event, ...input, attendees: event.attendees }, lines, { clientId, zone: zone ?? "UTC", window: [now - WINDOW_PAST_MS, now + WINDOW_FUTURE_MS] });
+    for (const row of made.inserts) {
+      const existing = await eventFor(ctx, account._id, calendar.google_id, row.google_id);
+      if (existing) continue;
+      await ctx.db.insert("events", {
+        ...row, account_id: account._id, calendar_google_id: calendar.google_id, organizer: event.organizer, status: "confirmed",
+        conference_url: conferenceUrl({ id: row.google_id, location: row.location, description: row.description }),
+        local_written_at: now, updated_at: now,
+      });
+    }
+    await ctx.db.patch(event._id, { recurring: true });
+    Object.assign(outgoing, { start: input.start, end: input.end, all_day: input.all_day, recurrence: lines, ...(zone ? { time_zone: zone } : {}) });
+  }
   await queue(ctx, account, event, { op: "patch", google_id: event.google_id, patch: outgoing });
   return { event_id: event._id, updated: true };
+}
+
+/** Every row of one series in a calendar: its occurrences share the
+ *  series id as a prefix (`<series id>_<start>`). */
+async function seriesRows(ctx: ReadCtx, account: Doc<"accounts">, calendar: Doc<"calendars">, seriesId: string) {
+  return await ctx.db.query("events").withIndex("by_account_google", q =>
+    q.eq("account_id", account._id).eq("calendar_google_id", calendar.google_id).gt("google_id", `${seriesId}_`).lt("google_id", `${seriesId}_\uffff`)).collect();
+}
+
+/** The row a write to a whole series is queued on. Sync never stores a
+ *  series itself (it reads occurrences), so one made in Google gets a
+ *  stand-in copied from the occurrence, which readers never see. */
+async function seriesMaster(ctx: Ctx, account: Doc<"accounts">, calendar: Doc<"calendars">, event: Doc<"events">, seriesId: string) {
+  const found = await eventFor(ctx, account._id, calendar.google_id, seriesId);
+  if (found) return found;
+  const { _id, _creationTime, recurring_event_id, client_id, create_fingerprint, pending_outbound, write_error, series, ...rest } = event;
+  const times = series ? { start: series.start, end: series.end, all_day: series.all_day } : {};
+  return (await ctx.db.get(await ctx.db.insert("events", { ...rest, ...times, google_id: seriesId, recurring: true, updated_at: Date.now() })))!;
+}
+
+function seriesIdOf(event: Doc<"events">) {
+  const seriesId = event.recurring ? event.google_id : event.recurring_event_id;
+  if (!seriesId) throw new Error("This event does not repeat");
+  return seriesId;
 }
 
 async function deleteSeries(ctx: Ctx, account: Doc<"accounts">, calendar: Doc<"calendars">, event: Doc<"events">) {
   const seriesId = event.recurring ? event.google_id : event.recurring_event_id;
   if (!seriesId) throw new Error("This event does not repeat; delete it without series");
-  let master = await eventFor(ctx, account._id, calendar.google_id, seriesId);
-  if (!master) {
-    const { _id, _creationTime, recurring_event_id, client_id, create_fingerprint, pending_outbound, write_error, ...rest } = event;
-    master = (await ctx.db.get(await ctx.db.insert("events", { ...rest, google_id: seriesId, recurring: true, updated_at: Date.now() })))!;
-  }
+  const master = await seriesMaster(ctx, account, calendar, event, seriesId);
   if (!canEdit(master, calendar, true)) throw new Error("Only the organizer can delete a series in a writable calendar");
-  const occurrences = await ctx.db.query("events").withIndex("by_account_google", q =>
-    q.eq("account_id", account._id).eq("calendar_google_id", calendar.google_id).gt("google_id", `${seriesId}_`).lt("google_id", `${seriesId}_\uffff`)).collect();
-  const live = occurrences.filter(row => !row.deleted);
+  const live = (await seriesRows(ctx, account, calendar, seriesId)).filter(row => !row.deleted);
   if (master.deleted && !live.length) return { deleted: true, occurrences: 0 };
   for (const row of live) await ctx.db.patch(row._id, { deleted: true, updated_at: Date.now() });
   await supersedeFailedWrites(ctx, account, master, "delete");
@@ -211,9 +266,102 @@ async function deleteSeries(ctx: Ctx, account: Doc<"accounts">, calendar: Doc<"c
   return { deleted: true, occurrences: live.length };
 }
 
+// "This and following": the occurrences from this one on go, and the series
+// ends just before it. From the first occurrence it is the whole series.
+async function deleteFollowing(ctx: Ctx, account: Doc<"accounts">, calendar: Doc<"calendars">, event: Doc<"events">) {
+  if (!event.recurring_event_id) throw new Error("This event does not repeat");
+  if (!canEdit(event, calendar)) throw new Error("Only the organizer can delete events in a writable calendar");
+  const rows = await seriesRows(ctx, account, calendar, event.recurring_event_id);
+  const plan = planSeriesDelete(event, rows, "following");
+  if (plan.scope === "all") return await deleteSeries(ctx, account, calendar, event);
+  const now = Date.now();
+  for (const row of plan.deletes) if (!row.deleted) await ctx.db.patch(row._id, { deleted: true, local_written_at: now, updated_at: now });
+  for (const { row, set } of plan.patches) await ctx.db.patch(row._id, { ...set, updated_at: now });
+  const master = await seriesMaster(ctx, account, calendar, event, plan.seriesId);
+  await supersedeFailedWrites(ctx, account, master, "patch");
+  await queue(ctx, account, master, { op: "series_truncate", google_id: plan.seriesId, from: plan.from });
+  return { deleted: true, occurrences: plan.deletes.length };
+}
+
+/** The series fields of an edit, checked the way a single edit is. */
+function seriesEdit(event: Doc<"events">, patch: Record<string, unknown>): SeriesEdit {
+  const fields = ["summary", "description", "location", "start", "end", "all_day", "attendees"] as const;
+  const changes = Object.fromEntries(fields.filter(k => patch[k] !== undefined).map(k => [k, patch[k]]));
+  const input = validateEvent({ ...event, attendees: [], ...changes });
+  const edit: SeriesEdit = Object.fromEntries(Object.keys(changes).map(k => [k, input[k as keyof EventWrite]]));
+  if (patch.recurrence === null) edit.recurrence = null;
+  else if (patch.recurrence !== undefined) {
+    const lines = Array.isArray(patch.recurrence) ? patch.recurrence : [patch.recurrence];
+    if (lines.length !== 1 || typeof lines[0] !== "string") throw new Error("Give one repeat rule");
+    edit.recurrence = [ruleLine(parseRule(lines[0], input.all_day), input.all_day)];
+  }
+  return edit;
+}
+
+// "This and following" or "all events". The plan (shared lib/seriesPlan)
+// rewrites the occurrences on hand exactly as the app did; the queued write
+// carries the change itself, and the outbound step works it out again from
+// Google's copy of the series, then reads the series back.
+/** Whether a series write under this client id already ran: an outbox
+ *  retry resends it after the rows it made exist, and the occurrence it
+ *  names may be gone since. */
+async function alreadyWritten(ctx: ReadCtx, account: Doc<"accounts">, clientId: unknown) {
+  if (typeof clientId !== "string" || !clientId) return false;
+  return !!(await ctx.db.query("events").withIndex("by_account_client", q => q.eq("account_id", account._id).eq("client_id", clientId)).first() ??
+    await ctx.db.query("events").withIndex("by_account_client", q =>
+      q.eq("account_id", account._id).gt("client_id", `${clientId}_`).lt("client_id", `${clientId}_\uffff`)).first());
+}
+
+async function updateSeries(ctx: Ctx, account: Doc<"accounts">, calendar: Doc<"calendars">, event: Doc<"events">, args: any, scope: "following" | "all") {
+  const clientId = boundedText(args?.client_id, "client_id", 200, true);
+  if (!event.recurring_event_id) throw new Error("This event does not repeat");
+  if (!canEdit(event, calendar)) throw new Error("Only the organizer can edit a series in a writable calendar");
+  if (event.deleted) throw new Error("Event was deleted");
+  const edit = seriesEdit(event, args.patch ?? {});
+  const zone = args.time_zone === undefined ? "UTC" : validTimeZone(args.time_zone);
+  const newSeriesId = await hashToken(`${account._id}:${calendar.google_id}:${clientId}`);
+  const rows = await seriesRows(ctx, account, calendar, event.recurring_event_id);
+  const now = Date.now();
+  const plan = planSeriesEdit(event, rows, scope, edit, { clientId, newSeriesId, zone, window: [now - WINDOW_PAST_MS, now + WINDOW_FUTURE_MS] });
+  if (plan.next && edit.recurrence !== undefined && edit.recurrence !== null) {
+    // The first occurrence must be one the rule makes.
+    expandSeries(plan.next, parseRule(plan.next.recurrence[0], plan.next.all_day), plan.next.start, plan.next.start + 1);
+  }
+  const link = (row: { google_id: string; native_conference_url?: string; location?: string; description?: string }) =>
+    conferenceUrl({ id: row.google_id, hangoutLink: row.native_conference_url, location: row.location, description: row.description });
+  for (const { row, set } of plan.patches) {
+    const next = { ...row, ...set };
+    await ctx.db.patch(row._id, { ...set, conference_url: link(next), local_written_at: now, updated_at: now });
+  }
+  for (const row of plan.deletes) await ctx.db.patch(row._id, { deleted: true, local_written_at: now, updated_at: now });
+  const shared = {
+    account_id: account._id, calendar_google_id: calendar.google_id,
+    organizer: event.organizer ?? { email: calendar.google_id, self: true }, status: "confirmed" as const,
+    local_written_at: now, updated_at: now,
+  };
+  for (const row of plan.inserts) await ctx.db.insert("events", { ...shared, ...row, conference_url: link(row) });
+  const master = await seriesMaster(ctx, account, calendar, event, plan.seriesId);
+  if (plan.single && plan.scope === "all") {
+    await ctx.db.patch(master._id, { ...plan.single, recurring: undefined, deleted: undefined, conference_url: link({ ...master, ...plan.single }), local_written_at: now, updated_at: now });
+  } else if (plan.single) {
+    await ctx.db.insert("events", { ...shared, ...plan.single, conference_url: link(plan.single) });
+  }
+  await supersedeFailedWrites(ctx, account, master, "patch");
+  const { recurrence, ...fields } = edit;
+  await queue(ctx, account, master, {
+    op: plan.scope === "all" ? "series_patch" : "series_split",
+    google_id: plan.seriesId, from: plan.from, client_id: clientId, new_id: newSeriesId, zone,
+    was: { start: event.start, end: event.end, all_day: event.all_day },
+    fields, ...(recurrence !== undefined ? { recurrence } : {}),
+  });
+  return { event_id: event._id, updated: true, scope: plan.scope, occurrences: plan.patches.length + plan.inserts.length };
+}
+
 export async function deleteEvent(ctx: Ctx, { account }: { account: Doc<"accounts"> }, args: any) {
   const { calendar, event } = await target(ctx, account, args);
-  if (args.series === true) return await deleteSeries(ctx, account, calendar, event);
+  const scope = seriesScope(args);
+  if (scope === "all") return await deleteSeries(ctx, account, calendar, event);
+  if (scope === "following") return await deleteFollowing(ctx, account, calendar, event);
   if (!canEdit(event, calendar)) throw new Error("Only the organizer can delete an event in a writable calendar");
   if (event.deleted) return { deleted: true };
   await supersedeFailedWrites(ctx, account, event, "delete");
@@ -227,6 +375,19 @@ export async function rsvpEvent(ctx: Ctx, { account }: { account: Doc<"accounts"
   const response = args.response ?? args.my_response;
   if (!["accepted", "tentative", "declined"].includes(response)) throw new Error("Invalid RSVP response");
   if (!writable(calendar) || event.deleted || event.organizer?.self || !event.attendees.some(a => a.self && !a.organizer)) throw new Error("RSVP requires an invitation to you on a writable calendar");
+  if (seriesScope(args) === "all") {
+    const seriesId = seriesIdOf(event);
+    const now = Date.now();
+    for (const row of await seriesRows(ctx, account, calendar, seriesId)) {
+      if (row.deleted || row.my_response === response) continue;
+      await ctx.db.patch(row._id, { my_response: response, attendees: row.attendees.map(a => a.self ? { ...a, response_status: response } : a), local_written_at: now, updated_at: now });
+    }
+    const master = await seriesMaster(ctx, account, calendar, event, seriesId);
+    await supersedeFailedWrites(ctx, account, master, "rsvp");
+    await ctx.db.patch(master._id, { my_response: response, attendees: master.attendees.map(a => a.self ? { ...a, response_status: response } : a) });
+    await queue(ctx, account, master, { op: "rsvp", google_id: seriesId, response, series: true });
+    return { response };
+  }
   if (event.my_response === response) return { response };
   await supersedeFailedWrites(ctx, account, event, "rsvp");
   await ctx.db.patch(event._id, {

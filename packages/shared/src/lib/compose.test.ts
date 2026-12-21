@@ -121,6 +121,23 @@ test("reply-all drops every one of my addresses", () => {
   expect(seed.from).toBe("me@work.com");
 });
 
+test("a reply keeps the address I wrote from in the thread, even when their answer reached another of mine", () => {
+  // An autoresponder that answers to the mailbox's primary address must not
+  // switch the conversation onto it.
+  const seed = seedCompose({
+    mode: "reply",
+    threadGmailId: "t1",
+    baseSubject: "Lease",
+    messages: [
+      msg({ gmail_id: "g1", from: { email: "me@work.com" }, to: [{ email: "ada@example.com" }] }),
+      msg({ gmail_id: "g2", to: [{ email: "me@gmail.com" }] }),
+    ],
+    me: aliased,
+  });
+  expect(seed.reply_to_gmail_id).toBe("g2");
+  expect(seed.from).toBe("me@work.com");
+});
+
 test("my own message sent from an alias is not the one a reply answers", () => {
   const seed = seedCompose({
     mode: "reply",
@@ -154,4 +171,19 @@ test("adding recipients keeps each address once", () => {
 test("a forward composes as one", () => {
   expect(composeLabels("forward")).toEqual({ title: "Forward", verb: "Forward to" });
   expect(composeLabels("replyAll").verb).toBe("Reply all to");
+});
+
+test("a reply to a thread of only my own messages goes to their recipients", () => {
+  const seed = seedCompose({
+    mode: "reply",
+    threadGmailId: "t1",
+    baseSubject: "Part-time role",
+    messages: [
+      msg({ from: { name: "Me", email: "me@example.com" }, to: [{ email: "hiring@example.org" }, { email: "me@example.com" }] }),
+    ],
+    me: { email: "me@example.com" },
+  });
+  expect(seed.to).toEqual([{ email: "hiring@example.org" }]);
+  expect(seed.subject).toBe("Re: Part-time role");
+  expect(seed.reply_to_gmail_id).toBe("g1");
 });

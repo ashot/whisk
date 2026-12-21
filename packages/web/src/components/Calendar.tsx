@@ -61,6 +61,7 @@ export function Calendar(): React.ReactElement {
     (s) => s.calendarOpenId,
     (s) => s.calendarReady,
     (s) => s.calendarSyncError,
+    (s) => s.pending,
   ]);
   const [now, setNow] = useState(Date.now);
   const today = localDayKey(now);
@@ -299,6 +300,7 @@ export function Calendar(): React.ReactElement {
     now,
     canCreate,
     zoom,
+    pending: state.pending,
     onCreate: create,
     onOpen: open,
   };

@@ -6,7 +6,7 @@ import {
   eventTimeLabel,
   locationLabel,
 } from "@mail/shared/src/lib/calendar";
-import { eventWriteProblem } from "@mail/shared/src/lib/calendarLayout";
+import { eventWriteProblem, eventWriteState } from "@mail/shared/src/lib/calendarLayout";
 import type { AgendaEventFacts } from "@mail/shared/src/lib/calendarTimeline";
 import { dayRangeLabel } from "./format";
 import { EventEmbeds } from "./EventEmbeds";
@@ -23,6 +23,8 @@ type Props = {
   calendar: CalendarRow;
   /** The account's email, when the calendar's name alone is ambiguous. */
   owner?: string;
+  /** Writes waiting in the outbox. */
+  pending?: Record<string, unknown>;
   /** Show who is coming, a map and link previews under the row. */
   rich?: boolean;
   onOpen: (event: CalendarEvent) => void;
@@ -37,6 +39,7 @@ export function CalendarEventRow({
   calendar,
   owner,
   rich = false,
+  pending,
   onOpen,
 }: Props): React.ReactElement {
   const { live, past, declined, span, dayOfSpan, continues, minutes, response } = facts;
@@ -120,7 +123,7 @@ export function CalendarEventRow({
                 ? "Change not saved"
                 : "Not synced · open to retry"}
             </small>
-          ) : event.pending_outbound ? (
+          ) : eventWriteState(event, pending) === "pending" ? (
             <small className="calendar-pending">Waiting to sync</small>
           ) : null}
         </span>

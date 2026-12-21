@@ -11,6 +11,7 @@ import type {
   CalendarEvent,
   CalendarEventInput,
 } from "./calendarTypes";
+import { type RepeatForm, repeatFormOf, repeatLines, sameRepeat } from "./calendarRepeat";
 
 export type CalendarFormValues = {
   title: string;
@@ -145,7 +146,7 @@ export function setFormAllDay<T extends CalendarFormValues>(
 
 /** The composer's whole form: the schedule fields plus which calendar it
  *  saves to, as a calendarKey(account_id, google_id). */
-export type EventFormState = CalendarFormValues & { calendar: string };
+export type EventFormState = CalendarFormValues & { calendar: string; repeat: RepeatForm };
 
 /** The form a composer opens with: an existing event's values, or a blank
  *  event at `start`–`end` on the first writable calendar. All-day dates are
@@ -156,7 +157,9 @@ export function eventFormValues(
   event?: CalendarEvent,
   calendars: Array<{ account_id: string; google_id: string }> = [],
 ): EventFormState {
+  const startDay = event?.all_day ? new Date(start).toISOString().slice(0, 10) : localDayKey(start);
   return {
+    repeat: repeatFormOf(event, startDay),
     title: event?.summary ?? "",
     calendar: event
       ? calendarKey(event.account_id, event.calendar_google_id)
@@ -186,7 +189,14 @@ export function eventFormValues(
 }
 
 export type EventFormResult =
-  | { ok: true; payload: CalendarEventInput; patch: Partial<CalendarEventInput> }
+  | {
+      ok: true;
+      payload: CalendarEventInput;
+      patch: Partial<CalendarEventInput>;
+      /** The repeat rule when the person changed it: lines, or null when it
+       *  no longer repeats. Absent when unchanged. */
+      recurrence?: string[] | null;
+    }
   | { ok: false; error: string };
 
 /** Checks the form and builds what the store's createEvent (payload) or
@@ -228,6 +238,12 @@ export function eventFormSubmission(
     !!event && schedule.start === event.start && schedule.end === event.end;
   if (schedule.end < schedule.start || (schedule.end === schedule.start && !untouched))
     return { ok: false, error: "The event must end after it starts." };
+  const repeat = repeatLines(form.repeat, form.startDay, schedule.all_day);
+  if (!repeat.ok) return repeat;
+  const repeatChanged = !event || !sameRepeat(form.repeat, initial.repeat) ||
+    // A series moved to or from all day writes its rule's end the other way.
+    (form.allDay !== initial.allDay && !!repeat.lines);
+  const recurrence = repeatChanged ? repeat.lines : undefined;
   const payload: CalendarEventInput = {
     account_id: calendar.account_id,
     calendar_google_id: calendar.google_id,
@@ -238,6 +254,12 @@ export function eventFormSubmission(
     location: form.location.trim(),
     description: form.notes.trim(),
     attendees,
+    ...(!event && recurrence
+      ? { recurrence, ...(schedule.all_day ? {} : { time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone }) }
+      : {}),
   };
-  return { ok: true, payload, patch: calendarEditPatch(form, initial, payload) };
+  return {
+    ok: true, payload, patch: calendarEditPatch(form, initial, payload),
+    ...(event && recurrence !== undefined && (recurrence !== null || event.recurring_event_id) ? { recurrence } : {}),
+  };
 }

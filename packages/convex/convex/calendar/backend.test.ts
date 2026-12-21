@@ -6,7 +6,8 @@ import { Doc, Id } from "../_generated/dataModel";
 import { createAuthSession } from "../lib/auth";
 import { CALENDAR_SCOPES } from "../gmail/oauth";
 import { CalendarOp, runCalendarOutbound } from "./outbound";
-import { parseGoogleEvent } from "./api";
+import { parseGoogleEvent, seriesInfoOf } from "./api";
+import { expandSeries, parseRule } from "./recurrence";
 import { WINDOW_FUTURE_MS, WINDOW_PAST_MS } from "./sync";
 import { sealTokens } from "../lib/credentials";
 
@@ -935,5 +936,225 @@ describe("repeating events", () => {
     const f = await fixture();
     const made = await create(f);
     await expect(dispatch(f, "deleteEvent", { google_id: made.google_id, series: true })).rejects.toThrow("does not repeat");
+  });
+});
+
+// A small Google Calendar: events by id, a series expanded into instances
+// the way Google names them. Enough to run series writes end to end.
+function fakeGoogle() {
+  const store = new Map<string, any>();
+  const log: string[] = [];
+  const instances = (id: string) => {
+    const master = store.get(id);
+    const info = master && seriesInfoOf(master);
+    if (!info) return [];
+    const rule = parseRule(info.recurrence.find(l => l.startsWith("RRULE:"))!, info.all_day);
+    return expandSeries(info, rule, Date.now() - WINDOW_PAST_MS, Date.now() + WINDOW_FUTURE_MS).map(o => ({
+      ...master, id: `${id}_${o.id_suffix}`, recurringEventId: id, recurrence: undefined,
+      start: info.all_day ? { date: new Date(o.start).toISOString().slice(0, 10) } : { dateTime: new Date(o.start).toISOString() },
+      end: info.all_day ? { date: new Date(o.end).toISOString().slice(0, 10) } : { dateTime: new Date(o.end).toISOString() },
+    }));
+  };
+  globalThis.fetch = (async (u, init) => {
+    const url = new URL(String(u));
+    const method = init?.method ?? "GET";
+    const m = url.pathname.match(/\/events(?:\/([^/]+))?(\/instances)?$/)!;
+    const id = m[1] && decodeURIComponent(m[1]);
+    log.push(`${method} ${id ?? ""}${m[2] ?? ""}`);
+    if (m[2]) return Response.json({ items: instances(id!) });
+    if (method === "POST") {
+      const body = JSON.parse(init!.body as string);
+      if (store.has(body.id)) return Response.json({ error: { message: "duplicate" } }, { status: 409 });
+      store.set(body.id, { ...body, organizer: { email: "me@example.org", self: true }, etag: "1" });
+      return Response.json(store.get(body.id));
+    }
+    const found = id && store.get(id);
+    if (!found) return Response.json({ error: { message: "Not Found" } }, { status: 404 });
+    if (method === "DELETE") { store.delete(id); return new Response(null, { status: 204 }); }
+    if (method === "PATCH") {
+      const body = JSON.parse(init!.body as string);
+      const next = { ...found, ...body, etag: String(Number(found.etag) + 1) };
+      for (const key of ["start", "end"]) if (body[key]) next[key] = Object.fromEntries(Object.entries({ ...found[key], ...body[key] }).filter(([, v]) => v !== null));
+      if (Array.isArray(body.recurrence) && !body.recurrence.length) delete next.recurrence;
+      store.set(id, next);
+      return Response.json(next);
+    }
+    return Response.json(found);
+  }) as typeof fetch;
+  return { store, log };
+}
+
+describe("repeating events: this and following, all events", () => {
+  const nextMonday = () => {
+    const d = new Date();
+    d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7));
+    d.setUTCHours(14, 0, 0, 0);
+    return d.getTime();
+  };
+  const HOUR = 3600000;
+  const live = async (t: Harness) => (await rows(t, "events")).filter(e => !e.deleted && !e.recurring).sort((a, b) => a.start - b.start);
+  async function seriesOnGoogle(f: Awaited<ReturnType<typeof fixture>>, rule = "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6") {
+    const start = nextMonday();
+    const made = await create(f, { summary: "Sitter", start, end: start + 3 * HOUR, recurrence: [rule], time_zone: "UTC" });
+    const google = fakeGoogle();
+    await f.t.action(internal.gmail.pump.pump, { accountId: f.accountId });
+    return { made, google, start };
+  }
+  const pump = (f: Awaited<ReturnType<typeof fixture>>) => f.t.action(internal.gmail.pump.pump, { accountId: f.accountId });
+
+  test("all events: a new time and title move every occurrence here and at Google", async () => {
+    const f = await fixture("gmail");
+    const { made, google, start } = await seriesOnGoogle(f);
+    const second = (await live(f.t))[1];
+    const result = await dispatch(f, "updateEvent", {
+      google_id: second.google_id, scope: "all", client_id: "edit-all", time_zone: "UTC",
+      patch: { summary: "Sitter (new time)", start: second.start + HOUR, end: second.end + HOUR },
+    });
+    expect(result).toMatchObject({ scope: "all", occurrences: 6 });
+    const after = await live(f.t);
+    expect(after).toHaveLength(6);
+    expect(after.every(e => e.summary === "Sitter (new time)" && new Date(e.start).getUTCHours() === 15)).toBe(true);
+    expect(after[0].google_id).toBe(`${made.google_id}_${new Date(start + HOUR).toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`);
+    expect(after[0].client_id).toMatch(/^edit-all_/);
+    // A replay of the same write changes nothing more.
+    await dispatch(f, "updateEvent", { google_id: second.google_id, scope: "all", client_id: "edit-all", time_zone: "UTC", patch: { summary: "x" } });
+    expect((await queueRows(f.t)).filter(r => r.payload.op === "series_patch")).toHaveLength(1);
+    await pump(f);
+    const master = google.store.get(made.google_id);
+    expect(master.summary).toBe("Sitter (new time)");
+    expect(master.start.dateTime).toBe(new Date(start + HOUR).toISOString());
+    expect(master.recurrence).toEqual(["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6"]);
+    expect(google.log).toContain(`GET ${made.google_id}/instances`);
+    const synced = await live(f.t);
+    expect(synced.map(e => e.google_id)).toEqual(after.map(e => e.google_id));
+    expect(synced[0].series).toMatchObject({ start: start + HOUR, recurrence: master.recurrence });
+  });
+
+  test("this and following: the series ends before it and a new one carries on", async () => {
+    const f = await fixture("gmail");
+    const { made, google } = await seriesOnGoogle(f);
+    const third = (await live(f.t))[2];
+    await dispatch(f, "updateEvent", {
+      google_id: third.google_id, scope: "following", client_id: "split", time_zone: "UTC",
+      patch: { summary: "Sitter (Maya)" },
+    });
+    const after = await live(f.t);
+    expect(after).toHaveLength(6);
+    expect(after.slice(0, 2).every(e => e.summary === "Sitter" && e.recurring_event_id === made.google_id)).toBe(true);
+    expect(after[0].series!.recurrence[0]).toMatch(/UNTIL=\d{8}T\d{6}Z/);
+    const fresh = after.slice(2);
+    expect(fresh.every(e => e.summary === "Sitter (Maya)" && e.recurring_event_id !== made.google_id)).toBe(true);
+    expect(fresh[0].series!.recurrence).toEqual(["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4"]);
+    await pump(f);
+    const newId = fresh[0].recurring_event_id!;
+    expect(google.store.get(newId)).toMatchObject({ summary: "Sitter (Maya)", recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4"] });
+    expect(google.store.get(made.google_id).recurrence[0]).toMatch(/UNTIL=/);
+    const synced = await live(f.t);
+    expect(synced.map(e => e.google_id)).toEqual(after.map(e => e.google_id));
+    // Run again (an outbox retry): the new series exists, nothing doubles.
+    await runCalendarOutbound(actionCtx(f.t), f.accountId, "test", (await queueRows(f.t)).find(r => r.payload.op === "series_split")!.payload as CalendarOp);
+    expect(await live(f.t)).toHaveLength(6);
+  });
+
+  test("this and following from the first occurrence is the whole series", async () => {
+    const f = await fixture("gmail");
+    await seriesOnGoogle(f);
+    const first = (await live(f.t))[0];
+    const result = await dispatch(f, "updateEvent", { google_id: first.google_id, scope: "following", client_id: "from-first", time_zone: "UTC", patch: { location: "Home" } });
+    expect(result.scope).toBe("all");
+    expect((await live(f.t)).every(e => e.location === "Home")).toBe(true);
+  });
+
+  test("a new rule for all events redraws the series", async () => {
+    const f = await fixture("gmail");
+    const { made, google } = await seriesOnGoogle(f);
+    const first = (await live(f.t))[0];
+    await dispatch(f, "updateEvent", { google_id: first.google_id, scope: "all", client_id: "daily", time_zone: "UTC", patch: { recurrence: ["RRULE:FREQ=DAILY;COUNT=3"] } });
+    expect(await live(f.t)).toHaveLength(3);
+    await pump(f);
+    expect(google.store.get(made.google_id).recurrence).toEqual(["RRULE:FREQ=DAILY;COUNT=3"]);
+    expect(await live(f.t)).toHaveLength(3);
+  });
+
+  test("moving all events a day later moves the weekly days with them", async () => {
+    const f = await fixture("gmail");
+    const { made, google } = await seriesOnGoogle(f);
+    const first = (await live(f.t))[0];
+    await dispatch(f, "updateEvent", { google_id: first.google_id, scope: "all", client_id: "tue", time_zone: "UTC", patch: { start: first.start + 24 * HOUR, end: first.end + 24 * HOUR } });
+    const after = await live(f.t);
+    expect(after.map(e => new Date(e.start).getUTCDay())).toEqual([2, 4, 2, 4, 2, 4]);
+    await pump(f);
+    expect(google.store.get(made.google_id).recurrence).toEqual(["RRULE:FREQ=WEEKLY;BYDAY=TU,TH;COUNT=6"]);
+  });
+
+  test("all events to does not repeat leaves one event at the series' start", async () => {
+    const f = await fixture("gmail");
+    const { made, google, start } = await seriesOnGoogle(f);
+    const third = (await live(f.t))[2];
+    await dispatch(f, "updateEvent", { google_id: third.google_id, scope: "all", client_id: "once", time_zone: "UTC", patch: { recurrence: null } });
+    const after = await live(f.t);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ google_id: made.google_id, start, client_id: "once" });
+    await pump(f);
+    expect(google.store.get(made.google_id).recurrence).toBeUndefined();
+  });
+
+  test("deleting this and following ends the series before it", async () => {
+    const f = await fixture("gmail");
+    const { made, google } = await seriesOnGoogle(f);
+    const fourth = (await live(f.t))[3];
+    expect(await dispatch(f, "deleteEvent", { google_id: fourth.google_id, scope: "following" })).toMatchObject({ occurrences: 3 });
+    expect(await live(f.t)).toHaveLength(3);
+    await pump(f);
+    expect(google.store.get(made.google_id).recurrence[0]).toMatch(/^RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=\d{8}T\d{6}Z$/);
+    expect(await live(f.t)).toHaveLength(3);
+    const first = (await live(f.t))[0];
+    expect(await dispatch(f, "deleteEvent", { google_id: first.google_id, scope: "following" })).toMatchObject({ occurrences: 3 });
+    expect(await live(f.t)).toHaveLength(0);
+  });
+
+  test("a one-off event becomes a series", async () => {
+    const f = await fixture("gmail");
+    const start = nextMonday();
+    const made = await create(f, { summary: "Run", start, end: start + HOUR });
+    const google = fakeGoogle();
+    await pump(f);
+    await dispatch(f, "updateEvent", { google_id: made.google_id, client_id: "repeat-it", time_zone: "UTC", patch: { recurrence: ["RRULE:FREQ=DAILY;COUNT=3"] } });
+    const after = await live(f.t);
+    expect(after.map(e => e.google_id)).toEqual([0, 1, 2].map(i => `${made.google_id}_${new Date(start + i * 24 * HOUR).toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`));
+    await dispatch(f, "updateEvent", { google_id: made.google_id, client_id: "repeat-it", time_zone: "UTC", patch: { recurrence: ["RRULE:FREQ=DAILY;COUNT=3"] } });
+    await pump(f);
+    expect(google.store.get(made.google_id)).toMatchObject({ recurrence: ["RRULE:FREQ=DAILY;COUNT=3"], start: { timeZone: "UTC" } });
+    expect(await live(f.t)).toHaveLength(3);
+  });
+
+  test("replying to all events answers the series", async () => {
+    const f = await fixture("gmail");
+    const ids = await f.t.run(async ctx => Promise.all([0, 1, 2].map(i => ctx.db.insert("events", {
+      account_id: f.accountId, calendar_google_id: "me@example.org", google_id: `standup_2027010${i + 4}T140000Z`,
+      recurring_event_id: "standup", summary: "Standup", start: Date.now() + (i + 1) * 86400000, end: Date.now() + (i + 1) * 86400000 + HOUR,
+      all_day: false, status: "confirmed" as const, organizer: { email: "host@example.org" },
+      attendees: [{ email: "host@example.org", organizer: true }, { email: "me@example.org", self: true, response_status: "needsAction" }],
+      my_response: "needsAction" as const, updated_at: Date.now(),
+    }))));
+    await dispatch(f, "rsvpEvent", { google_id: "standup_20270105T140000Z", response: "accepted", scope: "all" });
+    expect((await Promise.all(ids.map(id => event(f.t, id)))).every(e => e.my_response === "accepted")).toBe(true);
+    const google = fakeGoogle();
+    google.store.set("standup", { id: "standup", summary: "Standup", recurrence: ["RRULE:FREQ=DAILY;COUNT=3"], start: { dateTime: new Date(Date.now() + 86400000).toISOString() }, end: { dateTime: new Date(Date.now() + 86400000 + HOUR).toISOString() }, attendees: [{ email: "me@example.org", self: true, responseStatus: "needsAction" }], etag: "1" });
+    await pump(f);
+    expect(google.log).toContain("PATCH standup");
+    expect(google.store.get("standup").attendees[0].responseStatus).toBe("accepted");
+  });
+
+  test("sync stamps a series' rule on its occurrences", async () => {
+    const f = await fixture("gmail");
+    const id = await f.t.run(ctx => ctx.db.insert("events", {
+      account_id: f.accountId, calendar_google_id: "me@example.org", google_id: "class_20270104T140000Z", recurring_event_id: "class",
+      summary: "Class", start: 1, end: 2, all_day: false, status: "confirmed" as const, attendees: [], updated_at: 1,
+    }));
+    const info = { recurrence: ["RRULE:FREQ=WEEKLY"], start: 1, end: 2, all_day: false, time_zone: "UTC" };
+    expect(await f.t.mutation(internal.calendar.sync.stampSeries, { accountId: f.accountId, calendar_google_id: "me@example.org", series: [{ id: "class", info }] })).toBe(1);
+    expect((await event(f.t, id)).series).toEqual(info);
+    expect(await f.t.mutation(internal.calendar.sync.stampSeries, { accountId: f.accountId, calendar_google_id: "me@example.org", series: [{ id: "class", info: { ...info } }] })).toBe(0);
   });
 });

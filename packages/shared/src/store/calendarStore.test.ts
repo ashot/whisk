@@ -176,16 +176,18 @@ test("an edit holds against a stale echo and retires on the matching one", async
     { email: "ann@x.com", response_status: "accepted", name: "Ann" },
     { email: "cy@x.com", response_status: "needsAction" },
   ]);
+  // A push from before the server has the write: the edit stays. (Once the
+  // write is acknowledged, Convex delivers only pushes that include it, so
+  // the engine lets the next push of the row through; see the engine's F9.)
+  mailStore.getState().syncTable("events", [{ ...owned, updated_at: 2 }]);
+  row = mailStore.getState().events[owned._id];
+  expect(row.summary).toBe("Planning");
+  expect(eventWriteState(row, mailStore.getState().pending)).toBe("pending");
   await tick();
   expect(sent[0]).toEqual({
     action: "updateEvent",
     args: [{ ...target, patch: { summary: " Planning ", attendees: ["ANN@x.com", "cy@x.com"] } }],
   });
-  // A push from before the write lands: the edit stays.
-  mailStore.getState().syncTable("events", [{ ...owned, updated_at: 2 }]);
-  row = mailStore.getState().events[owned._id];
-  expect(row.summary).toBe("Planning");
-  expect(eventWriteState(row, mailStore.getState().pending)).toBe("pending");
   // The server's own patch echoes: the locks retire.
   mailStore.getState().syncTable("events", [{ ...owned, ...row, updated_at: 3 }]);
   row = mailStore.getState().events[owned._id];

@@ -1,3 +1,5 @@
+import type { SeriesInfo } from "./recurrence";
+
 export type Calendar = {
   _id: string;
   account_id: string;
@@ -51,6 +53,8 @@ export type CalendarEvent = {
   my_response?: CalendarResponse;
   recurring_event_id?: string;
   recurring?: boolean;
+  /** An occurrence's series: its recurrence lines and first occurrence. */
+  series?: SeriesInfo;
   /** Google id of the calendar this event copies (Notion Calendar links). */
   source_calendar?: string;
   pending_outbound?: string;
@@ -87,4 +91,8 @@ export type CalendarEventInput = {
   end: number;
   all_day: boolean;
   attendees?: string[];
+  /** One RRULE line: the event repeats (shared lib/recurrence). */
+  recurrence?: string[];
+  /** The zone a timed series repeats in; set with recurrence. */
+  time_zone?: string;
 };

@@ -16,6 +16,8 @@ import {
   setFormAllDay,
 } from "@mail/shared/src/lib/calendarForm";
 import { unsavedEvent } from "@mail/shared/src/lib/calendarLayout";
+import { moveRepeatDays } from "@mail/shared/src/lib/calendarRepeat";
+import { RepeatFields, SeriesScopeChoice, type SeriesScopeOption } from "./RepeatFields";
 import {
   CalendarDialog,
   CloseIcon,
@@ -48,6 +50,8 @@ export function EventComposer({
   const [form, setForm] = useState(initial);
   const [error, setError] = useState("");
   const [discard, setDiscard] = useState(false);
+  // A save of a repeating event waits here for which events it covers.
+  const [scopeAsk, setScopeAsk] = useState<{ ruleChanged: boolean } | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   useCalendarConfirmationFocus(discard, titleRef);
   const busyRef = useRef(false);
@@ -89,8 +93,8 @@ export function EventComposer({
     window.addEventListener("beforeunload", guard);
     return () => window.removeEventListener("beforeunload", guard);
   }, [dirty]);
-  const submit = (submission: React.FormEvent) => {
-    submission.preventDefault();
+  const submit = (submission: React.FormEvent | null, scope?: SeriesScopeOption) => {
+    submission?.preventDefault();
     if (busyRef.current) return;
     const result = eventFormSubmission(
       form,
@@ -102,22 +106,39 @@ export function EventComposer({
       setError(result.error);
       return;
     }
+    const changed = Object.keys(result.patch).length > 0 || result.recurrence !== undefined;
+    // A repeating event asks which events the change covers before it goes.
+    if (event?.recurring_event_id && changed && !scope) {
+      setScopeAsk({ ruleChanged: result.recurrence !== undefined });
+      return;
+    }
     busyRef.current = true;
     // Saved here at once and queued for the server: the store shows the
     // change, says where it went, and marks the event if the server refuses.
     const store = mailStore.getState();
+    const target = event && {
+      account_id: event.account_id,
+      calendar_google_id: event.calendar_google_id,
+      google_id: event.google_id,
+    };
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (event && unsavedEvent(event)) {
       // Google refused to create it, so there is no row to update: the edit
       // goes out as the create (calendarOpenId follows a new client id).
       store.resendLocalEvent(event._id, result.patch);
-    } else if (event) {
-      if (Object.keys(result.patch).length)
-        store.updateEvent({
-          account_id: event.account_id,
-          calendar_google_id: event.calendar_google_id,
-          google_id: event.google_id,
-          patch: result.patch,
-        });
+    } else if (target && scope && scope !== "one") {
+      store.updateEvent({
+        ...target,
+        patch: { ...result.patch, ...(result.recurrence !== undefined ? { recurrence: result.recurrence } : {}) },
+        scope,
+        client_id: clientId.current,
+        time_zone: timeZone,
+      });
+    } else if (target && result.recurrence) {
+      // A one-off event starts repeating.
+      store.updateEvent({ ...target, patch: { ...result.patch, recurrence: result.recurrence }, client_id: clientId.current, time_zone: timeZone });
+    } else if (target) {
+      if (Object.keys(result.patch).length) store.updateEvent({ ...target, patch: result.patch });
     } else store.createEvent({ ...result.payload, client_id: clientId.current });
     onSaved?.(result.payload);
     onClose();
@@ -129,7 +150,7 @@ export function EventComposer({
     >
       <form
         className="calendar-form"
-        onSubmit={submit}
+        onSubmit={(e) => submit(e)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
@@ -140,7 +161,7 @@ export function EventComposer({
         <header className="calendar-dialog-head">
           <span className="calendar-dialog-source">
             {event?.recurring_event_id
-              ? "Edit this occurrence"
+              ? "Edit repeating event"
               : event
                 ? "Edit event"
                 : "New event"}
@@ -208,9 +229,10 @@ export function EventComposer({
               label="Starts"
               value={form.startDay}
               onChange={(startDay) => {
-                setForm((current) =>
-                  moveFormStart(current, { startDay }, lastLength.current),
-                );
+                setForm((current) => ({
+                  ...moveFormStart(current, { startDay }, lastLength.current),
+                  repeat: moveRepeatDays(current.repeat, current.startDay, startDay),
+                }));
                 setError("");
               }}
             />
@@ -252,12 +274,11 @@ export function EventComposer({
               ? "Includes the last day you choose."
               : `Times in ${Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll("_", " ")}.`}
           </p>
-          {event?.recurring_event_id && (
-            <p className="calendar-field-note">
-              Changes this occurrence only. Edit the whole series in Google
-              Calendar.
-            </p>
-          )}
+          <RepeatFields
+            repeat={form.repeat}
+            startDay={form.startDay}
+            onChange={(repeat) => field("repeat", repeat)}
+          />
           <label className="calendar-field">
             <span>
               Guests <small>optional</small>
@@ -317,6 +338,23 @@ export function EventComposer({
               Keep editing
             </button>
           </div>
+        )}
+        {scopeAsk && (
+          <SeriesScopeChoice
+            question="Save changes to which events?"
+            note={
+              scopeAsk.ruleChanged
+                ? "A new repeat rule changes the series from this event on, or all of it."
+                : undefined
+            }
+            options={scopeAsk.ruleChanged ? ["following", "all"] : ["one", "following", "all"]}
+            onChoose={(scope) => {
+              setScopeAsk(null);
+              submit(null, scope);
+            }}
+            onCancel={() => setScopeAsk(null)}
+            cancelLabel="Keep editing"
+          />
         )}
         <footer className="calendar-form-foot">
           <span>

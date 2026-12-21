@@ -53,8 +53,11 @@ import { DatePicker } from "./pickers/DatePicker";
 import { TimePicker } from "./pickers/TimePicker";
 import { landCalendarOn, revealCalendar } from "./EventFormLanding";
 import { durationLabel, endAfter, endsBeforeStart, formMinutes } from "./pickers/timeParts";
+import { moveRepeatDays, repeatLabel } from "@mail/shared/src/lib/calendarRepeat";
+import type { SeriesScope } from "@mail/shared/src/lib/seriesPlan";
+import { RepeatPicker } from "./RepeatPicker";
 
-type Open = "startDay" | "startTime" | "endDay" | "endTime" | "calendar" | null;
+type Open = "startDay" | "startTime" | "endDay" | "endTime" | "calendar" | "repeat" | null;
 
 const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric" });
 const dayYearFormat = new Intl.DateTimeFormat(undefined, {
@@ -162,7 +165,10 @@ export function EventForm({
     setError("");
   };
   const moveStart = (next: { startDay: string; startTime?: string }) => {
-    setForm((current) => moveFormStart(current, next, lastLength.current));
+    setForm((current) => ({
+      ...moveFormStart(current, next, lastLength.current),
+      repeat: moveRepeatDays(current.repeat, current.startDay, next.startDay),
+    }));
     setError("");
   };
   const setAllDay = (on: boolean) => {
@@ -233,7 +239,7 @@ export function EventForm({
       : null;
   const canSave = !!calendar && form.title.trim().length > 0 && (!event || dirty);
 
-  const save = () => {
+  const save = (scope?: SeriesScope) => {
     Keyboard.dismiss();
     const result = eventFormSubmission(form, initial, calendars, event);
     if (!result.ok) {
@@ -242,23 +248,46 @@ export function EventForm({
       scroll.current?.scrollTo({ y: 0, animated: true });
       return;
     }
+    // A repeating event asks which events the change covers, as Google
+    // Calendar does. A new rule changes the series from here on, or all.
+    const changed = Object.keys(result.patch).length > 0 || result.recurrence !== undefined;
+    if (event?.recurring_event_id && changed && !scope) {
+      const ruleChanged = result.recurrence !== undefined;
+      Alert.alert("Save changes to which events?", ruleChanged ? "A new repeat rule changes the series from this event on, or all of it." : undefined, [
+        ...(ruleChanged ? [] : [{ text: "This event", onPress: () => save("one") }]),
+        { text: "This and following events", onPress: () => save("following") },
+        { text: "All events", onPress: () => save("all") },
+        { text: "Cancel", style: "cancel" as const },
+      ]);
+      return;
+    }
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     // Shown at once and queued for Google through the outbox; the store
     // posts the toast and marks the event if Google refuses it.
     const store = mailStore.getState();
+    const target = event && {
+      account_id: event.account_id,
+      calendar_google_id: event.calendar_google_id,
+      google_id: event.google_id,
+    };
     if (event && unsavedEvent(event)) {
       // Google refused to create it, so there is no row to update: the edit
       // goes out as the create.
       const id = store.resendLocalEvent(event._id, result.patch);
       if (id && id !== event._id) moved.current = id;
-    } else if (event) {
-      if (Object.keys(result.patch).length)
-        store.updateEvent({
-          account_id: event.account_id,
-          calendar_google_id: event.calendar_google_id,
-          google_id: event.google_id,
-          patch: result.patch,
-        });
+    } else if (target && scope && scope !== "one") {
+      store.updateEvent({
+        ...target,
+        patch: { ...result.patch, ...(result.recurrence !== undefined ? { recurrence: result.recurrence } : {}) },
+        scope,
+        client_id: clientId.current,
+        time_zone: DEVICE_ZONE || undefined,
+      });
+    } else if (target && result.recurrence) {
+      // A one-off event starts repeating.
+      store.updateEvent({ ...target, patch: { ...result.patch, recurrence: result.recurrence }, client_id: clientId.current, time_zone: DEVICE_ZONE || undefined });
+    } else if (target) {
+      if (Object.keys(result.patch).length) store.updateEvent({ ...target, patch: result.patch });
     } else store.createEvent({ ...result.payload, client_id: clientId.current });
     // A new event on a hidden calendar would save and then not be there, so
     // its calendar comes back into view.
@@ -296,7 +325,7 @@ export function EventForm({
           <Pressable
             hitSlop={8}
             disabled={!canSave}
-            onPress={save}
+            onPress={() => save()}
             accessibilityRole="button"
             accessibilityLabel={event ? "Save changes" : "Add event"}
             accessibilityState={{ disabled: !canSave }}
@@ -453,12 +482,21 @@ export function EventForm({
                 </FormRow>
               </>
             )}
+            <FormRule />
+            <FormRow label="Repeat" icon="repeat-outline">
+              <ValueChip
+                text={repeatLabel(form.repeat, form.startDay)}
+                open={open === "repeat"}
+                onPress={() => toggle("repeat")}
+                accessibilityLabel="Repeat"
+              />
+            </FormRow>
+            {open === "repeat" && (
+              <PickerTray>
+                <RepeatPicker repeat={form.repeat} startDay={form.startDay} onChange={(repeat) => set({ repeat })} />
+              </PickerTray>
+            )}
           </FormCard>
-          {event?.recurring_event_id ? (
-            <Text style={[styles.cardNote, { color: t.inkFaint }]}>
-              Changes this occurrence only. Edit the whole series in Google Calendar.
-            </Text>
-          ) : null}
 
           <FormCard>
             {event ? (
@@ -603,7 +641,6 @@ const styles = StyleSheet.create({
   inputIcon: { width: 20 },
   input: { flex: 1, fontFamily: fonts.ui, fontSize: 15, paddingVertical: 12 },
   provider: { fontFamily: fonts.mono, fontSize: 11 },
-  cardNote: { fontFamily: fonts.ui, fontSize: 12.5, lineHeight: 17, paddingHorizontal: 4, marginTop: -4 },
   guestNote: { fontFamily: fonts.ui, fontSize: 12, paddingHorizontal: 16, paddingVertical: 8 },
   notes: {
     fontFamily: fonts.ui,

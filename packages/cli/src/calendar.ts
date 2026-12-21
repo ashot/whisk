@@ -217,6 +217,8 @@ export function eventPatch(
   event: CalendarEvent,
   opts: EditOptions,
   now = Date.now(),
+  /** A repeat change rides along, so no field change is needed. */
+  allowEmpty = false,
 ): Partial<CalendarEventInput> {
   if (opts.allDay && opts.timed)
     throw new Error("Use --all-day or --timed, not both.");
@@ -245,9 +247,9 @@ export function eventPatch(
     ].filter((email) => !drop.has(email));
     patch.attendees = guests(next.join(","));
   }
-  if (!Object.keys(patch).length)
+  if (!Object.keys(patch).length && !allowEmpty)
     throw new Error(
-      "Nothing to change: give --title, --start, --end, --duration, --all-day, --timed, --location, --notes or guests.",
+      "Nothing to change: give --title, --start, --end, --duration, --all-day, --timed, --location, --notes, guests or a repeat.",
     );
   return patch;
 }

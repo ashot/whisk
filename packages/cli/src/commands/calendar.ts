@@ -17,6 +17,7 @@ import {
   withoutCopies,
 } from "@mail/shared/src/lib/calendar";
 import { drainDeltaPages } from "@mail/shared/src/store/deltaPages";
+import { describeRecurrence } from "@mail/shared/src/lib/recurrence";
 import { dispatch, scopeAccounts, sendingAccount, session } from "../mail";
 import { query } from "../client";
 import {
@@ -161,7 +162,9 @@ function describe(event: CalendarEvent, loaded: Loaded): string {
     event.organizer
       ? `Organizer: ${event.organizer.name ? `${event.organizer.name} <${event.organizer.email}>` : event.organizer.email}${event.organizer.self ? " (you)" : ""}`
       : "",
-    event.recurring || event.recurring_event_id ? "Repeats · edit and rm change this one; rm --series removes them all" : "",
+    event.recurring || event.recurring_event_id
+      ? `${describeRecurrence(event.series)} · edit, rm and rsvp change this one; --series following or all changes more`
+      : "",
     event.attendees.length
       ? `Guests:\n${event.attendees
           .map(
@@ -199,8 +202,8 @@ export function registerCalendar(program: Command) {
       `
 With no command, today's events. Times are local; flags before the command apply to it.
 Event ids are the ids the timeline prints. One that is in two accounts needs --account.
-Edit and rm work on events you organize, one occurrence at a time for a series; rm --series removes it all.
-Rsvp answers invitations.
+Edit and rm work on events you organize. On a repeating event they change that one occurrence;
+--series following changes it and every later one, --series all the whole series. Rsvp answers invitations.
 
 Examples:
   whisk cal week
@@ -212,8 +215,11 @@ Examples:
   whisk cal add "Rent" --start 2027-01-01 --all-day --repeat monthly
   whisk cal edit <id> --start "wed 3pm" --add-guests bo@x.org
   whisk cal rsvp <id> maybe
+  whisk cal edit <id> --series all --start "tue 9am"
+  whisk cal edit <id> --series following --repeat weekly --on tu,th
   whisk cal rm <id> --yes
-  whisk cal rm <id> --series`,
+  whisk cal rm <id> --series following
+  whisk cal rsvp <id> yes --series all`,
     );
   const rangeOptions = (cmd: Command) =>
     jsonOption(accountOption(cmd))
@@ -337,21 +343,49 @@ Examples:
       .option("--guests <emails>", "replace the guest list")
       .option("--add-guests <emails>", "invite more people")
       .option("--remove-guests <emails>", "uninvite people")
+      .option("--series <which>", "a repeating event: following (this and later) or all")
+      .option("--repeat <how>", "make it repeat, or change how: daily, weekdays, weekly, monthly or yearly")
+      .option("--every <n>", "every n days/weeks/months/years")
+      .option("--on <days>", "weekly on these days: mo,we,fr")
+      .option("--until <day>", "last day it repeats, inclusive")
+      .option("--count <n>", "how many times in all")
+      .option("--rrule <rule>", "a raw rule instead")
+      .option("--no-repeat", "stop repeating (with --series)")
       .option("--json"),
-  ).action(async (id: string, opts: EditOptions & ReadOptions) => {
+  ).action(async (id: string, opts: Omit<EditOptions, "repeat"> & ReadOptions & { series?: string; repeat?: string | false }) => {
     opts = { ...cal.opts(), ...opts };
     const { event, calendar, account } = await target(id, opts);
     if (!editableEvent(event, calendar))
       throw new Error(
         "Only the organizer can change this event, on a writable calendar. whisk cal rsvp answers an invitation.",
       );
+    const scope = seriesScopeOption(opts.series, event);
+    const { repeat, ...rest } = opts;
+    const repeating = repeat === false || !!(repeat || rest.every || rest.on || rest.until || rest.count || rest.rrule);
+    const patch: Record<string, unknown> = eventPatch(event, { ...rest, ...(typeof repeat === "string" ? { repeat } : {}) }, Date.now(), repeating);
+    const timing = { start: (patch.start as number | undefined) ?? event.start, all_day: (patch.all_day as boolean | undefined) ?? event.all_day };
+    const rule = repeatRule({ ...rest, ...(typeof repeat === "string" ? { repeat } : {}) }, timing);
+    if (repeat === false) {
+      if (!scope) throw new Error("--no-repeat changes a series; add --series following or --series all.");
+      patch.recurrence = null;
+    } else if (rule) {
+      if (event.recurring_event_id && !scope) throw new Error("A new repeat rule changes the series; add --series following or --series all.");
+      patch.recurrence = [rule];
+    }
+    const series = scope || patch.recurrence !== undefined;
     const result = await dispatch("updateEvent", {
       account_id: event.account_id,
       calendar_google_id: event.calendar_google_id,
       google_id: event.google_id,
-      patch: eventPatch(event, opts),
+      patch,
+      ...(scope ? { scope } : {}),
+      ...(series ? { client_id: randomUUID(), time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}),
     });
-    console.log(opts.json ? JSON.stringify(result, null, 2) : queued(account, "Change"));
+    console.log(
+      opts.json
+        ? JSON.stringify(result, null, 2)
+        : queued(account, scope === "all" ? "Series change" : scope === "following" ? "Change to this and later events" : "Change"),
+    );
   });
 
   accountOption(
@@ -359,14 +393,13 @@ Examples:
       .command("rm <id>")
       .alias("delete")
       .description("delete an event you organize; guests get a cancellation")
-      .option("--series", "a repeating event: delete every occurrence, past and future")
+      .option("--series [which]", "a repeating event: all (the default) or following (this and later)")
       .option("--yes", "confirm when guests will be told it is cancelled")
       .option("--json"),
-  ).action(async (id: string, opts: ReadOptions & { yes?: boolean; series?: boolean }) => {
+  ).action(async (id: string, opts: ReadOptions & { yes?: boolean; series?: boolean | string }) => {
     opts = { ...cal.opts(), ...opts };
     const { event, calendar, account } = await target(id, opts);
-    if (opts.series && !event.recurring_event_id)
-      throw new Error("That event does not repeat; drop --series.");
+    const scope = opts.series ? seriesScopeOption(opts.series === true ? "all" : opts.series, event) : undefined;
     if (!editableEvent(event, calendar))
       throw new Error(
         "Only the organizer can delete this event. To leave someone else’s event: whisk cal rsvp <id> no",
@@ -380,13 +413,13 @@ Examples:
       account_id: event.account_id,
       calendar_google_id: event.calendar_google_id,
       google_id: event.google_id,
-      ...(opts.series ? { series: true } : {}),
+      ...(scope ? { scope } : {}),
     });
     console.log(
       opts.json
         ? JSON.stringify(result, null, 2)
-        : opts.series
-          ? `${queued(account, "Series deletion")}\n${result.occurrences} occurrence${result.occurrences === 1 ? "" : "s"} removed here.`
+        : scope
+          ? `${queued(account, scope === "all" ? "Series deletion" : "Deletion of this and later events")}\n${result.occurrences} occurrence${result.occurrences === 1 ? "" : "s"} removed here.`
           : queued(account, "Deletion"),
     );
   });
@@ -395,8 +428,9 @@ Examples:
     cal
       .command("rsvp <id> <answer>")
       .description("answer an invitation: yes, maybe or no")
+      .option("--series <which>", "a repeating invitation: all answers every occurrence")
       .option("--json"),
-  ).action(async (id: string, answer: string, opts: ReadOptions) => {
+  ).action(async (id: string, answer: string, opts: ReadOptions & { series?: string }) => {
     opts = { ...cal.opts(), ...opts };
     const response = rsvpResponse(answer);
     const { event, account } = await target(id, opts);
@@ -407,6 +441,7 @@ Examples:
       calendar_google_id: event.calendar_google_id,
       google_id: event.google_id,
       response,
+      ...(opts.series ? { scope: rsvpScope(opts.series, event) } : {}),
     });
     console.log(opts.json ? JSON.stringify(result, null, 2) : queued(account, "Reply"));
   });
@@ -446,4 +481,19 @@ Examples:
         : results.map((r) => `${r.account}: ${r.retried} retried`).join("\n"),
     );
   });
+}
+
+/** --series following|all, on an event that repeats. */
+function seriesScopeOption(value: string | undefined, event: CalendarEvent): "following" | "all" | undefined {
+  if (value === undefined) return undefined;
+  if (!event.recurring_event_id) throw new Error("That event does not repeat; drop --series.");
+  const scope = value.toLowerCase();
+  if (scope !== "following" && scope !== "all") throw new Error("--series is following (this and later events) or all.");
+  return scope;
+}
+
+function rsvpScope(value: string, event: CalendarEvent): "all" {
+  if (!event.recurring_event_id) throw new Error("That invitation does not repeat; drop --series.");
+  if (value.toLowerCase() !== "all") throw new Error("--series on rsvp is all: answer every occurrence.");
+  return "all";
 }

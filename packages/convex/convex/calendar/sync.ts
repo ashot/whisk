@@ -4,10 +4,11 @@ import { internal } from "../_generated/api";
 import { Doc, Id } from "../_generated/dataModel";
 import { GmailApiError, getAccessToken } from "../gmail/api";
 import { hasCalendarScope } from "../gmail/oauth";
-import { ParsedCalendar, ParsedEvent, getEvent, listCalendars, listEvents, parseCalendarListEntry, parseGoogleEvent, providerEventPatch } from "./api";
+import { ParsedCalendar, ParsedEvent, getEvent, listCalendars, listEvents, parseCalendarListEntry, parseGoogleEvent, providerEventPatch, seriesInfoOf } from "./api";
+import { type SeriesInfo, sameSeries } from "@mail/shared/src/lib/recurrence";
 
-export const WINDOW_PAST_MS = 14 * 86400000;
-export const WINDOW_FUTURE_MS = 62 * 86400000;
+export { WINDOW_PAST_MS, WINDOW_FUTURE_MS } from "@mail/shared/src/lib/seriesPlan";
+import { WINDOW_PAST_MS, WINDOW_FUTURE_MS } from "@mail/shared/src/lib/seriesPlan";
 const FULL_INTERVAL_MS = 86400000;
 const SYNC_LEASE_MS = 10 * 60000;
 
@@ -70,6 +71,7 @@ async function syncCalendar(ctx: ActionCtx, accountId: Id<"accounts">, accessTok
   const to = full ? started + WINDOW_FUTURE_MS : calendar.window_end ?? started + WINDOW_FUTURE_MS;
   const disabled = calendar.deleted;
   let applied = 0;
+  const seriesIds = new Set<string>();
   for (let attempt = 0; attempt < 2; attempt++) {
     const windowStart = full ? started - WINDOW_PAST_MS : from;
     const windowEnd = full ? started + WINDOW_FUTURE_MS : to;
@@ -88,6 +90,7 @@ async function syncCalendar(ctx: ActionCtx, accountId: Id<"accounts">, accessTok
           const events = (page.items ?? []).map(raw => {
             const event = parseGoogleEvent(raw, calendar.google_id);
             if (!event) throw new Error(`Invalid event ${raw.id}; cursor retained for retry`);
+            if (event.recurring_event_id && event.status !== "cancelled") seriesIds.add(event.recurring_event_id);
             return event;
           });
           for (let i = 0; i < events.length; i += 50) {
@@ -115,6 +118,7 @@ async function syncCalendar(ctx: ActionCtx, accountId: Id<"accounts">, accessTok
         calendarId: calendar._id, run, sync_token: disabled ? undefined : syncToken,
         full, windowStart, windowEnd, started,
       });
+      if (!disabled) await readSeriesRules(ctx, accountId, accessToken, calendar, seriesIds);
       return applied;
     } catch (caught) {
       if (caught instanceof GmailApiError && caught.status === 410 && !full) {
@@ -126,6 +130,42 @@ async function syncCalendar(ctx: ActionCtx, accountId: Id<"accounts">, accessTok
   }
   return applied;
 }
+
+const SERIES_PER_PASS = 100;
+
+/** Reads the rule of every series whose occurrences this pass saw (a full
+ *  pass sees them all) and stamps it on the occurrences, so the app can say
+ *  how an event repeats and redraw a series it edits. Best effort: an event
+ *  is complete without it, and the next pass tries again. */
+async function readSeriesRules(ctx: ActionCtx, accountId: Id<"accounts">, accessToken: string, calendar: Doc<"calendars">, ids: Set<string>) {
+  const series: Array<{ id: string; info?: SeriesInfo }> = [];
+  for (const id of [...ids].slice(0, SERIES_PER_PASS)) {
+    try {
+      series.push({ id, info: seriesInfoOf(await getEvent(accessToken, calendar.google_id, id)) });
+    } catch (caught) {
+      if (caught instanceof GmailApiError && [404, 410].includes(caught.status)) series.push({ id });
+    }
+    if (series.length === 20) await ctx.runMutation(internal.calendar.sync.stampSeries, { accountId, calendar_google_id: calendar.google_id, series: series.splice(0) });
+  }
+  if (series.length) await ctx.runMutation(internal.calendar.sync.stampSeries, { accountId, calendar_google_id: calendar.google_id, series });
+}
+
+export const stampSeries = internalMutation({
+  args: { accountId: v.id("accounts"), calendar_google_id: v.string(), series: v.array(v.object({ id: v.string(), info: v.optional(v.any()) })) },
+  handler: async (ctx, { accountId, calendar_google_id, series }) => {
+    let stamped = 0;
+    for (const { id, info } of series) {
+      const rows = await ctx.db.query("events").withIndex("by_account_google", q =>
+        q.eq("account_id", accountId).eq("calendar_google_id", calendar_google_id).gt("google_id", `${id}_`).lt("google_id", `${id}_\uffff`)).collect();
+      for (const row of rows) {
+        if (row.deleted || row.pending_outbound || sameSeries(row.series, info)) continue;
+        await ctx.db.patch(row._id, { series: info, updated_at: Date.now() });
+        stamped++;
+      }
+    }
+    return stamped;
+  },
+});
 
 export const syncAllAccounts = internalAction({
   args: {},

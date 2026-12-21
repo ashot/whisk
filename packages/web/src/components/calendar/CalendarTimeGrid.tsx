@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { editableEvent, eventJoinUrl, locationLabel } from "@mail/shared/src/lib/calendar";
-import { eventCalendar, minuteOfDay } from "@mail/shared/src/lib/calendarLayout";
+import { eventCalendar, eventWriteState, minuteOfDay } from "@mail/shared/src/lib/calendarLayout";
 import {
   dayGrid,
   dayMinuteStamp,
@@ -386,7 +386,7 @@ function GridEventCard({
         </span>
         {event.write_error ? (
           <small className="calendar-event-error">Not synced</small>
-        ) : event.pending_outbound ? (
+        ) : eventWriteState(event, context.pending) === "pending" ? (
           <small className="calendar-pending">Waiting to sync</small>
         ) : null}
       </button>

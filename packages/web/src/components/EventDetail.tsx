@@ -26,6 +26,8 @@ import type { Account } from "../store/types";
 import { mailStore } from "../store/mailStore";
 import { eventWriteProblem } from "@mail/shared/src/lib/calendarLayout";
 import { EventNotes } from "./EventNotes";
+import { describeRecurrence } from "@mail/shared/src/lib/recurrence";
+import { SeriesScopeChoice, type SeriesScopeOption } from "./RepeatFields";
 import {
   CalendarDialog,
   CloseIcon,
@@ -48,6 +50,9 @@ export function EventDetail({
   // "delete" asks before deleting the event; "discard" before dropping a
   // create Google refused, which takes the event with it.
   const [confirm, setConfirm] = useState<"delete" | "discard" | null>(null);
+  // A reply to a repeating invitation waits here for which events it covers.
+  const [replyAsk, setReplyAsk] = useState<"accepted" | "tentative" | "declined" | null>(null);
+  const repeating = !!event.recurring_event_id;
   const deleteButton = useRef<HTMLButtonElement>(null);
   useCalendarConfirmationFocus(confirm === "delete", deleteButton);
   const canEdit = editableEvent(event, calendar);
@@ -69,6 +74,7 @@ export function EventDetail({
   const run = (
     action: "deleteEvent" | "rsvpEvent" | "retry" | "dismiss" | "discardChange",
     response?: "accepted" | "tentative" | "declined",
+    scope: SeriesScopeOption = "one",
   ) => {
     const store = mailStore.getState();
     const target = {
@@ -85,11 +91,11 @@ export function EventDetail({
       if (failure?.what === "create") onClose();
     }
     else if (action === "rsvpEvent" && response)
-      store.rsvpEvent({ ...target, response });
+      store.rsvpEvent({ ...target, response, scope: scope === "all" ? "all" : "one" });
     else if (action === "deleteEvent") {
       // A create the server refused never reached Google: drop it here.
       if (problem === "unsaved") store.discardEvent(event._id);
-      else store.deleteEvent(target);
+      else store.deleteEvent({ ...target, scope });
       onClose();
     }
   };
@@ -134,6 +140,12 @@ export function EventDetail({
             )}
           </p>
         </div>
+        {(event.recurring || repeating) && (
+          <p className="calendar-detail-repeat">
+            <RepeatIcon />
+            {describeRecurrence(event.series)}
+          </p>
+        )}
         {event.pending_outbound && (
           <p className="calendar-pending" role="status">
             Changes queued for Google Calendar…
@@ -240,13 +252,27 @@ export function EventDetail({
                     event.my_response === response ? "is-selected" : ""
                   }
                   aria-pressed={event.my_response === response}
-                  onClick={() => run("rsvpEvent", response)}
+                  onClick={() =>
+                    repeating ? setReplyAsk(response) : run("rsvpEvent", response)
+                  }
                 >
                   {label}
                 </button>
               ))}
             </div>
           </section>
+        )}
+        {replyAsk && (
+          <SeriesScopeChoice
+            question={`Reply ${{ accepted: "Yes", tentative: "Maybe", declined: "No" }[replyAsk]} to which events?`}
+            options={["one", "all"]}
+            onChoose={(scope) => {
+              run("rsvpEvent", replyAsk, scope);
+              setReplyAsk(null);
+            }}
+            onCancel={() => setReplyAsk(null)}
+            cancelLabel="Cancel"
+          />
         )}
         {event.location && locationUrl !== join && (
           <section className="calendar-detail-section">
@@ -326,14 +352,28 @@ export function EventDetail({
               Keep event
             </button>
           </div>
+        ) : confirm && repeating && problem !== "unsaved" ? (
+          <SeriesScopeChoice
+            question="Delete which events?"
+            note={
+              account.provider === "demo"
+                ? "Demo only. Nothing changes in Google Calendar."
+                : eventHasGuests(event.attendees)
+                  ? "Google Calendar will tell the guests."
+                  : undefined
+            }
+            options={["one", "following", "all"]}
+            danger
+            onChoose={(scope) => run("deleteEvent", undefined, scope)}
+            onCancel={() => setConfirm(null)}
+            cancelLabel="Keep events"
+          />
         ) : confirm ? (
           <div className="calendar-confirm" role="alert">
             <span>
               {account.provider === "demo"
                 ? "Delete this demo event?"
-                : event.recurring_event_id
-                  ? "Delete only this occurrence? The rest of the series stays. Google Calendar will notify its guests."
-                  : "Delete this event? Google Calendar will notify its guests."}
+                : "Delete this event? Google Calendar will notify its guests."}
             </span>
             <button
               className="calendar-button is-danger"
@@ -375,14 +415,22 @@ export function EventDetail({
             )}
           </footer>
         ) : null}
-        {(event.recurring || event.recurring_event_id) && (
-          <p className="calendar-field-note">
-            {canEdit
-              ? "Repeating event. Edits and deletes here change only this occurrence. Change the whole series in Google Calendar."
-              : "Repeating event. Change the series in Google Calendar."}
-          </p>
-        )}
+
       </div>
     </CalendarDialog>
+  );
+}
+
+function RepeatIcon(): React.ReactElement {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden>
+      <path
+        d="M2.5 7a5 5 0 0 1 8.9-3.1M13.5 9a5 5 0 0 1-8.9 3.1M11.5 1.5v2.6H8.9M4.5 14.5v-2.6h2.6"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }

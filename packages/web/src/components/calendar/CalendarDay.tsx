@@ -32,6 +32,9 @@ export type DayContext = {
   now: number;
   canCreate: boolean;
   zoom: CalendarZoom;
+  /** Writes still waiting in the outbox, so a card can say it has not
+   *  synced yet. */
+  pending: Record<string, unknown>;
   /** A new event on `day`. A slot from free time is trimmed to a half
    *  hour; an exact one (picked on the timeline) is kept as it is. */
   onCreate: (day: string, slot?: { start: number; end: number }, exact?: boolean) => void;
@@ -300,6 +303,7 @@ function EventEntry({
           ? context.accounts[event.account_id]?.email
           : undefined
       }
+      pending={context.pending}
       rich={context.zoom === "comfortable" && !entry.facts.past && !entry.facts.declined}
       onOpen={context.onOpen}
     />

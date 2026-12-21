@@ -45,3 +45,12 @@ export function answeredAs(account: Sender, answered: Message | undefined): stri
   const mine = [answered.from, ...answered.to, ...(answered.cc ?? [])].find((a) => isOwnAddress(account, a.email));
   return mine && fromAddress(account, mine.email).email;
 }
+
+/** The From for answering a thread: the address I last wrote from in it, so
+ *  the conversation keeps one identity even when their answer reached
+ *  another of my addresses (an autoresponder writing to the primary).
+ *  Without a message of mine, the one the answered message involves. */
+export function threadAs(account: Sender, messages: readonly Message[], answered: Message | undefined): string | undefined {
+  const mine = [...messages].reverse().find((m) => isOwnAddress(account, m.from.email));
+  return mine ? fromAddress(account, mine.from.email).email : answeredAs(account, answered);
+}

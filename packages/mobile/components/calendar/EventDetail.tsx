@@ -33,6 +33,8 @@ import {
   writableCalendar,
 } from "@mail/shared/src/lib/calendar";
 import { unsavedEvent } from "@mail/shared/src/lib/calendarLayout";
+import { describeRecurrence } from "@mail/shared/src/lib/recurrence";
+import type { SeriesScope } from "@mail/shared/src/lib/seriesPlan";
 import {
   calendarWriteFailure,
   calendarZoneLine,
@@ -99,8 +101,26 @@ function shareText(event: CalendarEvent, join: string | null): string {
   return lines.filter(Boolean).join("\n");
 }
 
-function confirmDelete(event: CalendarEvent, account: Account | undefined, onConfirm: () => void): void {
+function confirmDelete(event: CalendarEvent, account: Account | undefined, onConfirm: (scope: SeriesScope) => void): void {
   const unsaved = unsavedEvent(event);
+  if (event.recurring_event_id && !unsaved) {
+    // A repeating event: which events go, as Google Calendar asks.
+    Alert.alert(
+      "Delete a repeating event",
+      account?.provider === "demo"
+        ? "This is a demo event."
+        : event.attendees.some((g) => !g.self)
+          ? "Google Calendar will tell the guests."
+          : "It’s removed from Google Calendar.",
+      [
+        { text: "This event", style: "destructive", onPress: () => onConfirm("one") },
+        { text: "This and following events", style: "destructive", onPress: () => onConfirm("following") },
+        { text: "All events", style: "destructive", onPress: () => onConfirm("all") },
+        { text: "Cancel", style: "cancel" },
+      ],
+    );
+    return;
+  }
   const message = unsaved
     ? "It never reached Google Calendar, so only this phone has it."
     : account?.provider === "demo"
@@ -116,7 +136,7 @@ function confirmDelete(event: CalendarEvent, account: Account | undefined, onCon
   // its cancel button, leaving only the destructive one.
   Alert.alert(title, message, [
     { text: "Cancel", style: "cancel" },
-    { text: action, style: "destructive", onPress: onConfirm },
+    { text: action, style: "destructive", onPress: () => onConfirm("one") },
   ]);
 }
 
@@ -202,27 +222,32 @@ export function EventDetail({
   // Only the organizer can change a series; a guest's reply covers the one
   // occurrence open here.
   const host = event.organizer ?? event.attendees.find((g) => g.organizer);
-  const repeatNote = canEdit
-    ? "Repeating event. Changes here apply to this one only."
-    : canRespond
-      ? "Repeating event. Your reply applies to this one only."
-      : host?.self
-        ? "Repeating event. Change the series in Google Calendar."
-        : host && (host.name || host.email)
-          ? `Repeating event. Organized by ${host.name || host.email}.`
-          : "Repeating event.";
+  const repeatNote =
+    !canEdit && !canRespond && !host?.self && host && (host.name || host.email)
+      ? `${describeRecurrence(event.series)}. Organized by ${host.name || host.email}.`
+      : describeRecurrence(event.series);
   const provider = safeCalendarUrl(event.html_link);
 
   const back = () => (router.canGoBack() ? router.back() : router.replace("/calendar"));
 
   const remove = () =>
-    confirmDelete(event, account, () => {
+    confirmDelete(event, account, (scope) => {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       onLeave?.();
       if (unsaved) st().discardEvent(event._id);
-      else st().deleteEvent(target);
+      else st().deleteEvent({ ...target, scope });
       back();
     });
+
+  // A reply to a repeating invitation can answer the whole series.
+  const answer = (response: "accepted" | "tentative" | "declined") => {
+    if (!event.recurring_event_id) return st().rsvpEvent({ ...target, response });
+    Alert.alert("Reply to which events?", undefined, [
+      { text: "This event", onPress: () => st().rsvpEvent({ ...target, response }) },
+      { text: "All events", onPress: () => st().rsvpEvent({ ...target, response, scope: "all" }) },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  };
 
   // A new message to everyone else on the invitation, from the mailbox the
   // event lives in.
@@ -427,7 +452,7 @@ export function EventDetail({
               response={event.my_response}
               ended={ended}
               t={t}
-              onAnswer={(response) => st().rsvpEvent({ ...target, response })}
+              onAnswer={answer}
             />
           ) : null}
         </View>

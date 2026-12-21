@@ -2183,3 +2183,81 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* Repeat: preset, then every / days / ends (RepeatFields.tsx). */
+.calendar-repeat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.calendar-repeat-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--m-rule);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--m-bg) 60%, transparent);
+  font-size: 12px;
+}
+.calendar-repeat-every,
+.calendar-repeat-ends,
+.calendar-repeat-ends > label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--m-ink-muted);
+}
+.calendar-repeat-detail input,
+.calendar-repeat-detail select {
+  min-height: 32px;
+  padding: 6px 8px;
+  background: var(--m-bg);
+  border: 1px solid var(--m-rule);
+  border-radius: 6px;
+  font: 13px var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--m-ink);
+}
+.calendar-repeat-detail input[type="number"] {
+  width: 64px;
+}
+.calendar-repeat-detail input:focus-visible,
+.calendar-repeat-detail select:focus-visible,
+.calendar-repeat-days > button:focus-visible {
+  outline: none;
+  border-color: var(--m-accent);
+  box-shadow: 0 0 0 3px var(--m-accent-soft);
+}
+.calendar-repeat-days {
+  display: flex;
+  gap: 4px;
+}
+.calendar-repeat-days > button {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--m-rule);
+  border-radius: 50%;
+  background: var(--m-bg);
+  color: var(--m-ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.calendar-repeat-days > button.is-on {
+  border-color: var(--m-accent);
+  background: var(--m-accent);
+  color: var(--m-bg);
+}
+.calendar-scope > span small {
+  display: block;
+  margin-top: 4px;
+  color: var(--calendar-ink-dim);
+  font-size: 11px;
+}
+.calendar-detail-repeat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--m-ink-muted);
+}

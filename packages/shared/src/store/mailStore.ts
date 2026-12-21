@@ -10,6 +10,8 @@ import {
   type PendingEntry,
 } from "@mail/platform";
 import { findEvent, isLocalEvent, unsavedEvent } from "../lib/calendarLayout";
+import { expandSeries, parseRule } from "../lib/recurrence";
+import { type SeriesScope, WINDOW_FUTURE_MS, WINDOW_PAST_MS, planMakeSeries, planSeriesDelete, planSeriesEdit } from "../lib/seriesPlan";
 import {
   L,
   type Account,
@@ -96,7 +98,19 @@ export type EventTarget = {
 export type CreateEventPayload = CalendarEventInput & { client_id: string };
 export type EventPatch = Partial<
   Pick<CalendarEventInput, "summary" | "description" | "location" | "start" | "end" | "all_day" | "attendees">
->;
+> & {
+  /** A series edit only: the new repeat rule, or null to stop repeating. */
+  recurrence?: string[] | null;
+};
+/** An edit of a repeating event beyond the one occurrence: "following" or
+ *  "all", with a client id naming the rows it writes and the zone a moved
+ *  series repeats in. Absent scope (or "one") edits the occurrence alone. */
+export type EventUpdatePayload = EventTarget & {
+  patch: EventPatch;
+  scope?: SeriesScope;
+  client_id?: string;
+  time_zone?: string;
+};
 
 /** A client id for a new event. */
 export function newEventClientId(): string {
@@ -138,9 +152,9 @@ export type MailState = {
    *  event); the server row replaces it on sync. */
   createEvent: (payload: CreateEventPayload) => void;
   /** Change the fields in `patch` (only what the person changed). */
-  updateEvent: (payload: EventTarget & { patch: EventPatch }) => void;
-  deleteEvent: (payload: EventTarget) => void;
-  rsvpEvent: (payload: EventTarget & { response: "accepted" | "tentative" | "declined" }) => void;
+  updateEvent: (payload: EventUpdatePayload) => void;
+  deleteEvent: (payload: EventTarget & { scope?: SeriesScope }) => void;
+  rsvpEvent: (payload: EventTarget & { response: "accepted" | "tentative" | "declined"; scope?: "one" | "all" }) => void;
   /** Re-queue this account's calendar writes Google refused. */
   retryCalendarWrites: (payload: { account_id: string }) => void;
   /** Give up on this event's writes Google refused: the server closes them
@@ -537,6 +551,55 @@ function eventRestore(row: CalendarEvent): CreateEventPayload | undefined {
     end: row.end,
     all_day: row.all_day,
   };
+}
+
+/** The rows of the series `row` belongs to, in its calendar. */
+function seriesRowsOf(events: Record<string, CalendarEvent>, row: CalendarEvent): CalendarEvent[] {
+  const out: CalendarEvent[] = [];
+  for (const id in events) {
+    const other = events[id];
+    if (other.account_id === row.account_id && other.calendar_google_id === row.calendar_google_id &&
+        other.recurring_event_id === row.recurring_event_id) out.push(other);
+  }
+  return out;
+}
+
+function seriesWindow(now: number): [number, number] {
+  return [now - WINDOW_PAST_MS, now + WINDOW_FUTURE_MS];
+}
+
+/** The occurrences a new series shows until the server's arrive, named
+ *  the way the server names its rows (write.ts createEvent). */
+function seriesStubs(payload: CreateEventPayload, now: number): CalendarEvent[] {
+  const lines = payload.recurrence;
+  if (!lines?.length) return [];
+  let occurrences;
+  try {
+    const rule = parseRule(lines[0], payload.all_day);
+    occurrences = expandSeries({ ...payload, time_zone: payload.time_zone }, rule, ...seriesWindow(now));
+  } catch {
+    return [];
+  }
+  const series = {
+    recurrence: lines, start: payload.start, end: payload.end, all_day: payload.all_day,
+    ...(payload.all_day ? {} : { time_zone: payload.time_zone }),
+  };
+  const base = eventStub(payload, now);
+  return occurrences.map((o) => ({
+    ...base,
+    _id: `${payload.client_id}_${o.id_suffix}`,
+    client_id: `${payload.client_id}_${o.id_suffix}`,
+    google_id: `${LOCAL_EVENT}${payload.client_id}_${o.id_suffix}`,
+    recurring_event_id: `${LOCAL_EVENT}${payload.client_id}`,
+    start: o.start,
+    end: o.end,
+    series,
+    attendees: base.attendees.map((guest) => ({ ...guest })),
+  }));
+}
+
+function localZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
 function liveCalendars(s: MailState): Calendar[] {
@@ -1075,19 +1138,80 @@ const creator = (set: any, get: any) => ({
   // echo to bring. A refusal comes back through onDispatchError below.
 
   createEvent: action(function (this: MailState, payload: CreateEventPayload) {
-    const stub = eventStub(payload, Date.now());
+    const now = Date.now();
+    const stub = eventStub(payload, now);
+    const occurrences = seriesStubs(payload, now);
+    // A series shows as its occurrences; its own row only carries the
+    // create, and reads as deleted, as the server's does.
+    if (occurrences.length) Object.assign(stub, { recurring: true, deleted: true });
     this.events[stub._id] = stub;
+    for (const row of occurrences) this.events[row._id] = row;
     pushCalendarToast(this, payload.account_id, "Created");
   }),
 
-  updateEvent: action(function (this: MailState, payload: EventTarget & { patch: EventPatch }) {
+  updateEvent: action(function (this: MailState, payload: EventUpdatePayload) {
     const row = eventRow(this, payload);
-    if (row && !row.deleted) applyEventPatch(row, payload.patch);
+    const scope = payload.scope && payload.scope !== "one" ? payload.scope : undefined;
+    if (row && !row.deleted && scope && row.recurring_event_id && payload.client_id) {
+      // The same plan the server applies (calendar/write.ts updateSeries).
+      const now = Date.now();
+      const plan = planSeriesEdit(row, seriesRowsOf(this.events, row), scope, payload.patch, {
+        clientId: payload.client_id,
+        newSeriesId: `${LOCAL_EVENT}${payload.client_id}`,
+        zone: payload.time_zone ?? localZone(),
+        window: seriesWindow(now),
+      });
+      for (const { row: target, set } of plan.patches) Object.assign(target, set, { updated_at: now });
+      for (const target of plan.deletes) target.deleted = true;
+      const base = { account_id: row.account_id, calendar_google_id: row.calendar_google_id, organizer: row.organizer, status: "confirmed" as const, updated_at: now };
+      for (const ins of plan.inserts) {
+        const id = ins.client_id!;
+        this.events[id] = { ...base, ...ins, _id: id, attendees: ins.attendees.map((guest) => ({ ...guest })) };
+      }
+      if (plan.single) {
+        const id = plan.single.client_id!;
+        const googleId = plan.scope === "all" ? plan.single.google_id : `${LOCAL_EVENT}${id}`;
+        this.events[id] = { ...base, ...plan.single, google_id: googleId, _id: id, attendees: plan.single.attendees.map((guest) => ({ ...guest })) };
+      }
+      if (this.calendarOpenId && this.events[this.calendarOpenId]?.deleted) this.calendarOpenId = null;
+    } else if (row && !row.deleted) {
+      applyEventPatch(row, payload.patch);
+      const lines = payload.patch.recurrence;
+      if (lines?.length && !row.recurring_event_id && payload.client_id) {
+        // A one-off event starts repeating (write.ts updateEvent).
+        try {
+          const now = Date.now();
+          const made = planMakeSeries(row, lines, { clientId: payload.client_id, zone: payload.time_zone ?? localZone(), window: seriesWindow(now) });
+          for (const ins of made.inserts) {
+            const id = ins.client_id!;
+            this.events[id] = {
+              ...ins, _id: id, account_id: row.account_id, calendar_google_id: row.calendar_google_id,
+              organizer: row.organizer, status: "confirmed", updated_at: now,
+              attendees: ins.attendees.map((guest) => ({ ...guest })),
+            };
+          }
+          row.recurring = true;
+          row.deleted = true;
+          if (this.calendarOpenId === row._id) this.calendarOpenId = null;
+        } catch {
+          // A rule the editor should not have built; the server refuses it.
+        }
+      }
+    }
     pushCalendarToast(this, payload.account_id, "Event");
   }),
 
-  deleteEvent: action(function (this: MailState, payload: EventTarget) {
+  deleteEvent: action(function (this: MailState, payload: EventTarget & { scope?: SeriesScope }) {
     const row = eventRow(this, payload);
+    const scope = payload.scope && payload.scope !== "one" ? payload.scope : undefined;
+    if (row && !row.deleted && scope && row.recurring_event_id) {
+      const plan = planSeriesDelete(row, seriesRowsOf(this.events, row), scope);
+      for (const target of plan.deletes) target.deleted = true;
+      for (const { row: target, set } of plan.patches) Object.assign(target, set);
+      if (this.calendarOpenId && this.events[this.calendarOpenId]?.deleted) this.calendarOpenId = null;
+      pushCalendarToast(this, payload.account_id, "Deletion");
+      return;
+    }
     const restore = row && !row.deleted ? eventRestore(row) : undefined;
     if (row && !row.deleted) row.deleted = true;
     if (row && this.calendarOpenId === row._id) this.calendarOpenId = null;
@@ -1096,12 +1220,14 @@ const creator = (set: any, get: any) => ({
 
   rsvpEvent: action(function (
     this: MailState,
-    payload: EventTarget & { response: "accepted" | "tentative" | "declined" },
+    payload: EventTarget & { response: "accepted" | "tentative" | "declined"; scope?: "one" | "all" },
   ) {
     const row = eventRow(this, payload);
-    if (row && row.my_response !== payload.response) {
-      row.my_response = payload.response;
-      row.attendees = row.attendees.map((guest) =>
+    const rows = row && payload.scope === "all" && row.recurring_event_id ? seriesRowsOf(this.events, row) : row ? [row] : [];
+    for (const target of rows) {
+      if (target.deleted || target.my_response === payload.response) continue;
+      target.my_response = payload.response;
+      target.attendees = target.attendees.map((guest) =>
         guest.self ? { ...guest, response_status: payload.response } : { ...guest },
       );
     }

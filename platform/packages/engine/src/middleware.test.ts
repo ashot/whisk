@@ -9,11 +9,13 @@ import {
   makeOutboxFailureDisposition,
   mutativeMiddleware,
   MAX_OUTBOX_BOOT_ATTEMPTS,
+  OutboxGaveUpError,
   receiptAsyncAction,
   sync,
   defaultIsServerId,
 } from "./middleware";
 import { deriveRegistryMaps } from "./registry";
+import { freezeTable } from "./freeze";
 import type { OutboxEntry, PlatformConfig } from "./types";
 import { OUTBOX_OWNER_LOCK_PREFIX, type LockManagerLike } from "./outboxOwner";
 
@@ -158,6 +160,13 @@ function makeHarness(opts?: {
       localOnly: sync(function (this: any, id: string) {
         this.items[id] = { _id: id, local: true };
       }),
+      // A copy of a collection made through the draft holds a child draft per row.
+      freezeCopyThroughDraft: sync(function (this: any) {
+        this.items = Object.freeze({ ...this.items });
+      }),
+      freezeTableCopyThroughDraft: sync(function (this: any) {
+        this.items = freezeTable({ ...this.items });
+      }),
       _handleReceiptRejection: sync(function (this: any, _action: string, localResult: any) {
         this.rolledBack.push(localResult?.stubId);
         delete this.items[localResult?.stubId];
@@ -201,6 +210,25 @@ function makeHarness(opts?: {
     },
   };
 }
+
+describe("frozen values that hold a draft", () => {
+  it("refuses the commit outside production, naming the action and the rows", () => {
+    const h = makeHarness();
+    h.state.localOnly("a");
+    const before = h.state.items;
+    expect(() => h.state.freezeCopyThroughDraft()).toThrow(/freezeCopyThroughDraft committed a revoked draft at items\.a/);
+    // Nothing landed: the store still holds the readable rows.
+    expect(h.state.items).toBe(before);
+    expect(h.state.items.a.local).toBe(true);
+  });
+
+  it("commits readable rows when the copy goes through freezeTable", () => {
+    const h = makeHarness();
+    h.state.localOnly("a");
+    h.state.freezeTableCopyThroughDraft();
+    expect(h.state.items.a).toEqual({ _id: "a", local: true });
+  });
+});
 
 describe("groupPatchesByTable", () => {
   it("maps a collection field write onto its server table", () => {
@@ -399,10 +427,18 @@ describe("outbox", () => {
     h.wireDispatch(async () => { throw new Error("network down"); });
 
     await waitFor(() => (h.outbox.get("e1")?.attempts ?? 0) === MAX_OUTBOX_BOOT_ATTEMPTS - 1);
-    // One more boot: the entry hits the cap and is dropped.
+    // One more boot: the entry hits the cap and is dropped, and the app
+    // hears it as final, the way it hears a refusal: a write that will never
+    // land must not stay painted as if it had.
+    const reported: unknown[] = [];
+    h.wrapped._setDispatchError((_action: string, error: unknown) => { reported.push(error); });
     h.wrapped._setDispatch(null);
     h.wireDispatch(async () => { throw new Error("network down"); });
     await waitFor(() => h.outbox.size === 0);
+    const gaveUp = reported.filter((e) => e instanceof OutboxGaveUpError);
+    expect(gaveUp).toHaveLength(1);
+    expect(isPermanentDispatchError(gaveUp[0])).toBe(true);
+    expect(String((gaveUp[0] as Error).message)).toContain("network down");
   });
 
   it("never re-dispatches a row whose direct send is still in flight", async () => {
@@ -677,7 +713,9 @@ describe("refusals of same-millisecond writes of one value", () => {
     refusals[1]!();
     await sleep(10);
     expect(h.state.items[SERVER_ID].title).toBe("a");
-    expect(h.state.pending[`items:${SERVER_ID}:title`]).toMatchObject({ value: "a" });
+    // The landed write's lock is not brought back: its send was acknowledged, so its value stands with no lock
+    // (RC43 106499: a re-planted acked lock hid every later server value of the field).
+    expect(h.state.pending[`items:${SERVER_ID}:title`]).toBeUndefined();
   });
 
   it("a refused write does not take a later landed write's identical lock", async () => {
@@ -845,7 +883,13 @@ describe("view guard", () => {
 function fakeLocks() {
   const held = new Set<string>();
   const manager: LockManagerLike = {
-    request: (name) => { held.add(name); return new Promise(() => {}); },
+    // As Web Locks do: the callback runs with the lock, or with null when
+    // ifAvailable finds it taken.
+    request: (name, opts, cb) => {
+      if (opts?.ifAvailable && held.has(name)) return Promise.resolve(cb(null));
+      held.add(name);
+      return Promise.resolve(cb({ name }));
+    },
     query: async () => ({ held: [...held].map((name) => ({ name })) }),
   };
   return { manager, held, release: (name: string) => held.delete(name) };

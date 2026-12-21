@@ -642,6 +642,16 @@ export default defineSchema({
     ),
     recurring_event_id: v.optional(v.string()),
     recurring: v.optional(v.boolean()),
+    // On an occurrence: its series as Google keeps it (recurrence lines and
+    // the first occurrence's times), so the app can say how it repeats and
+    // re-expand it for an optimistic series edit (shared lib/seriesPlan).
+    series: v.optional(v.object({
+      recurrence: v.array(v.string()),
+      start: v.number(),
+      end: v.number(),
+      all_day: v.boolean(),
+      time_zone: v.optional(v.string()),
+    })),
     // Google id of the calendar this event is a copy of, when a calendar
     // linking tool (Notion Calendar) wrote it. Clients hide the copy when the
     // original's calendar is connected too (shared lib/calendar withoutCopies).

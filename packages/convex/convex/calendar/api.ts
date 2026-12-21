@@ -1,4 +1,5 @@
 import { googleCall, queryString } from "../gmail/api";
+import type { SeriesInfo } from "@mail/shared/src/lib/recurrence";
 
 // A thin Google Calendar REST client, the calendar twin of gmail/api.ts.
 // Pure parsers for tests, `fetch` for the rest. No googleapis.
@@ -232,6 +233,18 @@ export function parseGoogleEvent(
   };
 }
 
+/** A series event's rule and first occurrence, as occurrences carry it. */
+export function seriesInfoOf(event: GoogleEvent): SeriesInfo | undefined {
+  if (!event.recurrence?.length) return undefined;
+  const parsed = parseGoogleEvent({ ...event, status: "confirmed" }, "");
+  if (!parsed) return undefined;
+  const zone = event.start?.timeZone;
+  return {
+    recurrence: event.recurrence, start: parsed.start, end: parsed.end, all_day: parsed.all_day,
+    ...(!parsed.all_day && zone ? { time_zone: zone } : {}),
+  };
+}
+
 /**
  * The calendar an event is a busy-block copy of. Notion Calendar (formerly
  * Cron) links calendars by writing a copy of every event into the others and
@@ -434,4 +447,24 @@ export async function deleteEvent(
 
 export async function getEvent(accessToken: string, calendarId: string, eventId: string) {
   return await call<GoogleEvent>(accessToken, `/calendars/${enc(calendarId)}/events/${enc(eventId)}`);
+}
+
+/** Every occurrence of one series in a window, cancelled ones included. */
+export async function listInstances(accessToken: string, calendarId: string, seriesId: string, timeMin: number, timeMax: number) {
+  const out: GoogleEvent[] = [];
+  let pageToken: string | undefined;
+  let pages = 0;
+  do {
+    if (++pages > 20) throw new Error("Series has more than 20 pages of occurrences");
+    const page = await call<EventsPage>(
+      accessToken,
+      `/calendars/${enc(calendarId)}/events/${enc(seriesId)}/instances${queryString({
+        timeMin: new Date(timeMin).toISOString(), timeMax: new Date(timeMax).toISOString(),
+        showDeleted: "true", maxResults: 250, pageToken,
+      })}`,
+    );
+    out.push(...(page.items ?? []));
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  return out;
 }

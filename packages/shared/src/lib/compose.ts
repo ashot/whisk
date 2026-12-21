@@ -1,6 +1,6 @@
 import type { Address, ComposeMode, Message, OutgoingAttachment } from "../store/types";
 import { forwardedAttachments } from "./attachments";
-import { answeredAs, isOwnAddress, type Sender } from "./sendAs";
+import { isOwnAddress, threadAs, type Sender } from "./sendAs";
 
 // How a reply, reply-all or forward is seeded from the thread it answers.
 // One function for every client (web compose, mobile, the CLI) so they
@@ -79,10 +79,13 @@ export function seedCompose(input: {
     : subjPrefix + baseSubject.replace(/^(Re|Fwd):\s*/i, "");
   const seed: ComposeSeed = { to: [], subject, body_text: "" };
   if (!last) return seed;
-  const from = me && answeredAs(me, last);
+  const from = me && threadAs(me, messages, last);
   if (from) seed.from = from;
   if (mode === "reply") {
-    seed.to = [last.reply_to ?? last.from];
+    // Answering my own message (a follow-up nobody has replied to yet) goes
+    // to the people it went to, as Gmail does, never back to me.
+    const mine = me && isOwnAddress(me, last.from.email);
+    seed.to = mine ? last.to.filter((a) => !isOwnAddress(me, a.email)) : [last.reply_to ?? last.from];
   } else if (mode === "replyAll") {
     const everyone = [last.from, ...last.to, ...(last.cc ?? [])];
     const seen = new Set<string>();

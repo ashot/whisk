@@ -23,7 +23,7 @@ const rows = (count: number) => Object.fromEntries(Array.from({ length: count },
 function follower() {
   const p = port();
   const applied: ReplicationUpdate[][] = [];
-  const f = createReplicationFollower({ selfId: "f", channel: p.channel, replicatedKeys: keys, isCollectionKey: isCollection, applyUpdates: (updates) => applied.push(updates) });
+  const f = createReplicationFollower({ selfId: "f", channel: p.channel, replicatedKeys: keys, isCollectionKey: isCollection, applyUpdates: (updates) => applied.push(updates), getState: () => ({}) });
   const request = () => (p.posted.at(-1) as Extract<ReplicationMessage, { type: "hello" }>).snapshotRequest!;
   const chunk = (index: number, done: boolean, updates: ReplicationUpdate[] = [], requestId = request()) => p.deliver({ type: "snapshotChunk", hostId: "h", seq: 4, to: "f", request: requestId, index, done, updates });
   return { ...p, f, applied, request, chunk };
@@ -134,6 +134,23 @@ describe("bounded replication snapshots", () => {
     const length = p.posted.length;
     await tick();
     expect(p.posted).toHaveLength(length);
+  });
+
+  // A hidden tab's host gets its chained timers held for up to a minute, past
+  // the follower's 3 s hello retry; chunk 0 alone went out, for ever.
+  it("finishes a snapshot when the host's timers never fire", async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    const p = port();
+    const h = createReplicationHost({ hostId: "h", channel: p.channel, getState: () => ({ rows: rows(900) }), replicatedKeys: keys, isCollectionKey: isCollection, applyUpdates: () => {} });
+    globalThis.setTimeout = (() => 0) as unknown as typeof setTimeout;
+    try {
+      p.deliver({ type: "hello", from: "f", snapshotRequest: "r" });
+      for (let i = 0; i < 50 && !p.posted.some((m) => m.type === "snapshotChunk" && m.done); i++) await new Promise((r) => realSetTimeout(r, 1));
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      h.stop();
+    }
+    expect(p.posted.filter((m) => m.type === "snapshotChunk").map((m) => [m.index, m.done])).toEqual([[0, false], [1, false], [2, false], [3, true]]);
   });
 
   it("overflow requests a newer snapshot instead of silently losing the buffered tail", () => {

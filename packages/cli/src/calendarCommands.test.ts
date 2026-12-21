@@ -127,6 +127,13 @@ test("calendar add --repeat sends one rule and this computer's zone; rm --series
   expect(dispatched.at(-1)?.args.recurrence).toBeUndefined();
   events[0] = { ...events[0], recurring_event_id: "series", organizer: { email: "work", self: true } } as any;
   await run(["cal", "rm", "e-a", "--series", "--json"]);
-  expect(dispatched.at(-1)).toMatchObject({ action: "deleteEvent", args: { series: true } });
+  expect(dispatched.at(-1)).toMatchObject({ action: "deleteEvent", args: { scope: "all" } });
+  await run(["cal", "rm", "e-a", "--series", "following", "--json"]);
+  expect(dispatched.at(-1)).toMatchObject({ action: "deleteEvent", args: { scope: "following" } });
+  await run(["cal", "edit", "e-a", "--series", "all", "--title", "Renamed", "--json"]);
+  expect(dispatched.at(-1)).toMatchObject({ action: "updateEvent", args: { scope: "all", patch: { summary: "Renamed" } } });
+  expect(typeof dispatched.at(-1)?.args.client_id).toBe("string");
+  await run(["cal", "edit", "e-a", "--series", "following", "--no-repeat", "--json"]);
+  expect(dispatched.at(-1)).toMatchObject({ action: "updateEvent", args: { scope: "following", patch: { recurrence: null } } });
   await expect(run(["cal", "rm", "e-b", "--series"])).rejects.toThrow("does not repeat");
 });
