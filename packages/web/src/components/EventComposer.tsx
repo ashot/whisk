@@ -21,6 +21,7 @@ import {
   CloseIcon,
   useCalendarConfirmationFocus,
 } from "./CalendarDialog";
+import { DateField, TimeField } from "./calendar/DateTimeFields";
 
 type Props = {
   calendars: Calendar[];
@@ -200,72 +201,50 @@ export function EventComposer({
               All day
             </label>
           </div>
-          <div className="calendar-time-fields">
-            <label className="calendar-field">
-              <span>Starts</span>
-              <input
-                type="date"
-                aria-label="Start date"
-                required
-                value={form.startDay}
-                onChange={(e) => {
-                  const startDay = e.target.value;
+          <div
+            className={`calendar-time-fields${form.allDay ? " is-all-day" : ""}`}
+          >
+            <DateField
+              label="Starts"
+              value={form.startDay}
+              onChange={(startDay) => {
+                setForm((current) =>
+                  moveFormStart(current, { startDay }, lastLength.current),
+                );
+                setError("");
+              }}
+            />
+            {!form.allDay && (
+              <TimeField
+                label="Start time"
+                value={form.startTime}
+                onChange={(startTime) => {
                   setForm((current) =>
-                    moveFormStart(current, { startDay }, lastLength.current),
+                    moveFormStart(
+                      current,
+                      { startDay: current.startDay, startTime },
+                      lastLength.current,
+                    ),
                   );
                   setError("");
                 }}
               />
-            </label>
-            {!form.allDay && (
-              <label className="calendar-field">
-                <span className="calendar-sr">Start time</span>
-                <input
-                  type="time"
-                  aria-label="Start time"
-                  required
-                  value={form.startTime}
-                  onChange={(e) => {
-                    const startTime = e.target.value;
-                    setForm((current) =>
-                      moveFormStart(
-                        current,
-                        {
-                          startDay: current.startDay,
-                          startTime,
-                        },
-                        lastLength.current,
-                      ),
-                    );
-                    setError("");
-                  }}
-                />
-              </label>
             )}
-            <label className="calendar-field">
-              <span>
-                {form.allDay ? "Last day" : "Ends"}
-                {length && <small>{length}</small>}
-              </span>
-              <input
-                type="date"
-                aria-label="End date"
-                required
-                value={form.endDay}
-                onChange={(e) => field("endDay", e.target.value)}
-              />
-            </label>
+            <DateField
+              label={form.allDay ? "Last day" : "Ends"}
+              hint={length && <small>{length}</small>}
+              value={form.endDay}
+              min={form.startDay}
+              onChange={(endDay) => field("endDay", endDay)}
+            />
             {!form.allDay && (
-              <label className="calendar-field">
-                <span className="calendar-sr">End time</span>
-                <input
-                  type="time"
-                  aria-label="End time"
-                  required
-                  value={form.endTime}
-                  onChange={(e) => field("endTime", e.target.value)}
-                />
-              </label>
+              <TimeField
+                label="End time"
+                value={form.endTime}
+                after={{ day: form.startDay, time: form.startTime }}
+                day={form.endDay}
+                onChange={(endTime) => field("endTime", endTime)}
+              />
             )}
           </div>
           <p className="calendar-field-note">
